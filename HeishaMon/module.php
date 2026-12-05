@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/HeishaMonTopics.php';
 require_once __DIR__ . '/../libs/HeatingAutomation.php';
 require_once __DIR__ . '/../libs/Schedule.php';
+require_once __DIR__ . '/../libs/RoomAdvice.php';
 
 /**
  * HeishaMon
@@ -132,6 +133,10 @@ class HeishaMon extends IPSModule
         ],
         '1.47.1' => [
             'Fix: the heating curve advice now starts its measurement anew after a change of the room-guided shift, the schedule or the heating curve, so an already applied change is no longer counted twice; the variable "Heating curve advice" is no longer empty before the first measurement.'
+        ],
+        '1.48.0' => [
+            'New: optional room advice (off by default): for every heated room of Raumstruktur the module compares the 24 hour mean of the room temperature with a target per room and says what to do at the thermostats (set them higher or lower, check radiator and valve), and names thermostats that are unreachable, low on battery or set differently. It only shows the advice and never writes to thermostats or heat pump.',
+            'Change: the automatically found room temperatures now count several sensors per room (median per room, then over the rooms), and rooms without a heating surface, unheated rooms and outdoor areas as entered in Raumstruktur are left out.'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -402,6 +407,7 @@ class HeishaMon extends IPSModule
         $this->patchFormElement($form['elements'], 'CurveAdvisorStatus', function (&$element) use ($curveAdviceLine) {
             $element['caption'] = $curveAdviceLine;
         });
+        $this->patchRoomAdvisorForm($form['elements']);
         $emsRunLine = $this->emsRunStatusLine();
         $this->patchFormElement($form['elements'], 'EmsRunStatus', function (&$element) use ($emsRunLine) {
             $element['caption'] = $emsRunLine;
@@ -1141,6 +1147,7 @@ class HeishaMon extends IPSModule
         $this->maintainHeatingAutomation();
         $this->maintainSchedule();
         $this->maintainCurveAdvisor();
+        $this->maintainRoomAdvisor();
         $this->maintainEmsRun();
 
         $this->SendDebug('VariableList', (string) $this->ReadPropertyString('VariableList'), 0);
@@ -3356,43 +3363,112 @@ class HeishaMon extends IPSModule
         return $ids;
     }
 
-    /** @return int[] ein Temperaturfuehler je Raum der Raumstruktur (Wandfuehler vor Thermostat), ohne Aussen-/unbeheizte Raeume; 6 h gecacht */
-    private function heatAutoDiscoverRooms(): array
+    /**
+     * Raeume aus der Raumstruktur mit ihren Fuehlern und Thermostaten (seit 1.48.0 auch mehrere je Raum). Ausgenommen sind Aussenbereiche,
+     * Raeume ohne Heizflaeche und unbeheizte Raeume (Angaben der Raumstruktur ab Vertrag 1.4), ohne diese Angaben wie bisher nach
+     * Namenswoertern. Listen temperatureIDs/thermostatInstanceIDs werden genutzt, sobald die Raumstruktur sie liefert.
+     *
+     * @return array<int, array{key: string, label: string, sensors: int[], thermostats: int[]}> thermostats = Sollwert-Variablen
+     */
+    private function heatAutoStructureRooms(): array
     {
         $cache = json_decode((string) $this->ReadAttributeString('HeatAutoRoomCache'), true);
-        if (is_array($cache) && isset($cache['at']) && time() - (int) $cache['at'] < self::HEATAUTO_DISCOVERY_TTL) {
-            return array_map('intval', (array) ($cache['ids'] ?? []));
+        if (is_array($cache) && isset($cache['at'], $cache['rooms']) && time() - (int) $cache['at'] < self::HEATAUTO_DISCOVERY_TTL) {
+            return (array) $cache['rooms'];
         }
         $words = $this->heatAutoExcludeWords();
         $function = function_exists('RAUM_GetStructure') ? 'RAUM_GetStructure' : (function_exists('STRUKT_GetStructure') ? 'STRUKT_GetStructure' : '');
-        $ids = [];
+        $rooms = [];
         if ($function !== '') {
             foreach (@IPS_GetInstanceListByModuleID(self::RAUMSTRUKTUR_MODULE_GUID) ?: [] as $structureID) {
                 $structure = json_decode((string) @$function($structureID), true);
                 foreach (is_array($structure) ? ($structure['rooms'] ?? []) : [] as $room) {
-                    if (HeishaHeatingAutomation::looksOutdoorOrUnheated((string) ($room['label'] ?? ''), $words)) {
+                    $excluded = HeishaRoomAdvice::excludedByStructure($room);
+                    $label = (string) ($room['label'] ?? '');
+                    if ($excluded === true || ($excluded === null && HeishaHeatingAutomation::looksOutdoorOrUnheated($label, $words))) {
                         continue;
                     }
-                    $best = null;
+                    $candidates = [];
+                    $setpoints = [];
                     foreach ((array) ($room['deviceInstanceIDs'] ?? []) as $deviceID) {
+                        $setpointID = $this->heatAutoSetpointOf((int) $deviceID);
+                        if ($setpointID > 0) {
+                            $setpoints[] = $setpointID;
+                        }
                         foreach (@IPS_GetChildrenIDs((int) $deviceID) ?: [] as $childID) {
                             if (!@IPS_VariableExists($childID) || !$this->heatAutoIsNumeric($childID)) {
                                 continue;
                             }
                             $rank = HeishaHeatingAutomation::roomTemperatureRank((string) IPS_GetName($childID), $this->heatAutoVariableProfile($childID));
-                            if ($rank !== null && ($best === null || $rank < $best[0])) {
-                                $best = [$rank, (int) $childID];
+                            if ($rank !== null) {
+                                $candidates[] = ['id' => (int) $childID, 'rank' => $rank, 'thermostat' => $setpointID > 0];
                             }
                         }
                     }
-                    if ($best !== null) {
-                        $ids[] = $best[1];
+                    //vom Nutzer in der Raumstruktur bestaetigte Thermostate gehen vor dem Erkennen
+                    $listedThermostats = [];
+                    foreach ((array) ($room['thermostatInstanceIDs'] ?? []) as $thermostatID) {
+                        $setpointID = $this->heatAutoSetpointOf((int) $thermostatID);
+                        if ($setpointID > 0) {
+                            $listedThermostats[] = $setpointID;
+                        }
+                    }
+                    $listed = array_filter(array_map('intval', (array) ($room['temperatureIDs'] ?? [])), fn ($id) => $id > 0 && @IPS_VariableExists($id));
+                    $leading = (int) ($room['temperatureID'] ?? 0);
+                    $leading = $leading > 0 && @IPS_VariableExists($leading) ? $leading : 0;
+                    $sensors = HeishaRoomAdvice::pickSensors($candidates, $leading, $listed);
+                    $thermostats = array_values(array_unique($listedThermostats !== [] ? $listedThermostats : $setpoints));
+                    if ($sensors !== [] || $thermostats !== []) {
+                        $key = (string) ($room['key'] ?? '');
+                        $rooms[] = ['key' => $key !== '' ? $key : $label, 'label' => $label, 'sensors' => $sensors, 'thermostats' => $thermostats];
                     }
                 }
             }
         }
-        $this->WriteAttributeString('HeatAutoRoomCache', json_encode(['at' => time(), 'ids' => $ids]));
-        return $ids;
+        $this->WriteAttributeString('HeatAutoRoomCache', json_encode(['at' => time(), 'rooms' => $rooms]));
+        return $rooms;
+    }
+
+    /** Sollwert-Variable einer Thermostat-Instanz (Comet WiFi, Matter, Z-Wave, Zigbee2MQTT), 0 wenn die Instanz kein Thermostat ist. */
+    private function heatAutoSetpointOf(int $instanceID): int
+    {
+        if ($instanceID <= 0) {
+            return 0;
+        }
+        $info = @IPS_GetInstance($instanceID);
+        $moduleID = (string) (is_array($info) ? ($info['ModuleInfo']['ModuleID'] ?? '') : '');
+        foreach (@IPS_GetChildrenIDs($instanceID) ?: [] as $childID) {
+            $object = @IPS_GetObject($childID);
+            if (is_array($object) && (int) ($object['ObjectType'] ?? -1) === 2 && HeishaRoomAdvice::isSetpointIdent((string) ($object['ObjectIdent'] ?? ''), $moduleID)) {
+                return (int) $childID;
+            }
+        }
+        return 0;
+    }
+
+    /** @return int[] alle Fuehler aller beruecksichtigten Raeume */
+    private function heatAutoDiscoverRooms(): array
+    {
+        $ids = [];
+        foreach ($this->heatAutoStructureRooms() as $room) {
+            foreach ((array) $room['sensors'] as $id) {
+                $ids[] = (int) $id;
+            }
+        }
+        return array_values(array_unique($ids));
+    }
+
+    /** Raumtemperatur eines Raums: Median seiner Fuehler mit frischem, plausiblem Wert, null ohne solchen. */
+    private function heatAutoRoomValue(array $sensors): ?float
+    {
+        $values = [];
+        foreach ($sensors as $id) {
+            $value = $this->heatAutoReadNumber((int) $id, 5, 45);
+            if ($value !== null) {
+                $values[] = $value;
+            }
+        }
+        return $values === [] ? null : HeishaHeatingAutomation::median($values);
     }
 
     /**
@@ -3410,10 +3486,9 @@ class HeishaMon extends IPSModule
         if ($own !== []) {
             return ['mode' => 'own', 'ids' => $own];
         }
-        $auto = $this->heatAutoDiscoverRooms();
-        $valid = array_filter($auto, fn ($id) => $this->heatAutoReadNumber((int) $id, 5, 45) !== null);
+        $valid = array_filter($this->heatAutoStructureRooms(), fn ($room) => $this->heatAutoRoomValue((array) $room['sensors']) !== null);
         if (count($valid) >= HeishaHeatingAutomation::AUTO_ROOMS_MIN) {
-            return ['mode' => 'auto', 'ids' => array_values($auto)];
+            return ['mode' => 'auto', 'ids' => $this->heatAutoDiscoverRooms()];
         }
         return ['mode' => 'none', 'ids' => []];
     }
@@ -3423,10 +3498,20 @@ class HeishaMon extends IPSModule
     {
         $source = $this->heatAutoRoomSource();
         $values = [];
-        foreach ($source['ids'] as $id) {
-            $value = $this->heatAutoReadNumber((int) $id, 5, 45);
-            if ($value !== null) {
-                $values[] = $value;
+        if ($source['mode'] === 'auto') {
+            //je Raum zuerst der Median seiner Fuehler, dann ueber die Raeume: ein Raum mit vielen Fuehlern zaehlt nicht mehrfach
+            foreach ($this->heatAutoStructureRooms() as $room) {
+                $value = $this->heatAutoRoomValue((array) $room['sensors']);
+                if ($value !== null) {
+                    $values[] = $value;
+                }
+            }
+        } else {
+            foreach ($source['ids'] as $id) {
+                $value = $this->heatAutoReadNumber((int) $id, 5, 45);
+                if ($value !== null) {
+                    $values[] = $value;
+                }
             }
         }
         if ($values === []) {
@@ -3903,6 +3988,14 @@ class HeishaMon extends IPSModule
         $this->RegisterAttributeString('CurveAdvisorResult', '');
         $this->RegisterAttributeString('CurveAdvisorSignature', '');
         $this->RegisterTimer('CurveAdvisorTick', 0, 'HEISHA_CurveAdvisorTick($_IPS[\'TARGET\']);');
+        //Raumvorschlag (seit 1.48.0): je Raum zu warm/zu kalt und was an den Thermostaten zu tun waere, schreibt nie
+        $this->RegisterPropertyBoolean('RoomAdvisorEnabled', false);
+        $this->RegisterPropertyString('RoomAdvisorRooms', '[]');
+        $this->RegisterPropertyString('RoomAdvisorThermostats', '[]');
+        $this->RegisterAttributeString('RoomAdvisorRing', '{}');
+        $this->RegisterAttributeInteger('RoomAdvisorSampleAt', 0);
+        $this->RegisterAttributeString('RoomAdvisorResult', '');
+        $this->RegisterTimer('RoomAdvisorTick', 0, 'HEISHA_RoomAdvisorTick($_IPS[\'TARGET\']);');
     }
 
     private function maintainSchedule()
@@ -4341,6 +4434,308 @@ class HeishaMon extends IPSModule
         $result['enabled'] = $enabled;
         $result['reason'] = $this->Translate((string) ($result['reason'] ?? ''));
         return $result;
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Raumvorschlag (seit 1.48.0)
+    // ------------------------------------------------------------------------------------------------
+    //Je Raum der Raumstruktur: 24-h-Mittel der Raumtemperatur gegen das Ziel, dazu die Thermostate des Raums (Sollwert, erreichbar,
+    //Batterie). Ergebnis ist reiner Text und GetRoomAdvice() - weder Thermostate noch Waermepumpe werden beschrieben.
+
+    private function maintainRoomAdvisor()
+    {
+        //Raumliste nach jeder Aenderung neu suchen (z. B. neu zugeordnete Thermostate)
+        $this->WriteAttributeString('HeatAutoRoomCache', '{}');
+        if ($this->ReadPropertyBoolean('RoomAdvisorEnabled')) {
+            $this->maintainDefaultPresentation('RoomAdvice', $this->Translate('Room advice'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 280);
+            if ((string) GetValue($this->GetIDForIdent('RoomAdvice')) === '') {
+                $this->SetValue('RoomAdvice', $this->roomAdvisorStatusText());
+            }
+            $this->SetTimerInterval('RoomAdvisorTick', self::CURVEADVICE_SAMPLE_SECONDS * 1000);
+        } else {
+            $this->SetTimerInterval('RoomAdvisorTick', 0);
+            $this->WriteAttributeString('RoomAdvisorRing', '{}');
+            $this->WriteAttributeString('RoomAdvisorResult', '');
+            if (@$this->GetIDForIdent('RoomAdvice') !== false) {
+                $this->MaintainVariable('RoomAdvice', $this->Translate('Room advice'), VARIABLETYPE_STRING, [], 280, false);
+            }
+        }
+    }
+
+    private function roomAdvisorList(string $property): array
+    {
+        $list = json_decode((string) $this->ReadPropertyString($property), true);
+        return is_array($list) ? $list : [];
+    }
+
+    /** Raeume mit Ziel, Ausblendung und gegebenenfalls eigener Thermostat-Auswahl aus dem Formular. */
+    private function roomAdvisorRooms(): array
+    {
+        $settings = [];
+        foreach ($this->roomAdvisorList('RoomAdvisorRooms') as $row) {
+            $settings[(string) ($row['Room'] ?? '')] = $row;
+        }
+        $own = [];
+        foreach ($this->roomAdvisorList('RoomAdvisorThermostats') as $row) {
+            $variableID = (int) ($row['Variable'] ?? 0);
+            if ($variableID > 0 && @IPS_VariableExists($variableID)) {
+                $own[(string) ($row['Room'] ?? '')][] = $variableID;
+            }
+        }
+        $general = (float) $this->ReadPropertyFloat('RoomShiftTargetC');
+        $rooms = [];
+        foreach ($this->heatAutoStructureRooms() as $room) {
+            $row = $settings[$room['key']] ?? [];
+            if (!empty($row['Ignore'])) {
+                continue;
+            }
+            $target = (float) ($row['Target'] ?? 0);
+            $room['target'] = $target > 0 ? $target : $general;
+            if (isset($own[$room['key']])) {
+                $room['thermostats'] = array_values(array_unique($own[$room['key']]));
+            }
+            $rooms[] = $room;
+        }
+        return $rooms;
+    }
+
+    /** @return array{instanceID: int, setpointID: int, name: string, setpoint: ?float, reachable: ?bool, batteryLow: ?bool} */
+    private function roomAdvisorThermostat(int $setpointID): array
+    {
+        $instanceID = (int) @IPS_GetParent($setpointID);
+        $values = [];
+        foreach (@IPS_GetChildrenIDs($instanceID) ?: [] as $childID) {
+            $object = @IPS_GetObject($childID);
+            if (is_array($object) && (int) ($object['ObjectType'] ?? -1) === 2 && (string) ($object['ObjectIdent'] ?? '') !== '') {
+                $values[(string) $object['ObjectIdent']] = GetValue($childID);
+            }
+        }
+        $health = HeishaRoomAdvice::thermostatHealth($values);
+        if ($health['reachable'] === null && $instanceID > 0) {
+            $info = @IPS_GetInstance($instanceID);
+            if (is_array($info) && isset($info['InstanceStatus']) && (int) $info['InstanceStatus'] >= 200) {
+                $health['reachable'] = false;
+            }
+        }
+        $raw = @IPS_VariableExists($setpointID) ? GetValue($setpointID) : null;
+        $name = $instanceID > 0 ? (string) @IPS_GetName($instanceID) : (string) @IPS_GetName($setpointID);
+        return ['instanceID' => $instanceID, 'setpointID' => $setpointID, 'name' => $name, 'setpoint' => is_numeric($raw) ? (float) $raw : null] + $health;
+    }
+
+    /** Alle 10 Minuten je Raum ein Messwert (waehrend des Heizbetriebs), dann den Vorschlag neu bilden. */
+    public function RoomAdvisorTick()
+    {
+        if (!$this->ReadPropertyBoolean('RoomAdvisorEnabled')) {
+            return;
+        }
+        $now = time();
+        if ($now - (int) $this->ReadAttributeInteger('RoomAdvisorSampleAt') < self::CURVEADVICE_SAMPLE_SECONDS - 5) {
+            return;
+        }
+        $this->WriteAttributeInteger('RoomAdvisorSampleAt', $now);
+        $result = $this->roomAdvisorEvaluate($now);
+        $this->WriteAttributeString('RoomAdvisorResult', json_encode($result, JSON_PRESERVE_ZERO_FRACTION));
+        if (@$this->GetIDForIdent('RoomAdvice') !== false) {
+            $text = $this->roomAdvisorText($result);
+            if (GetValue($this->GetIDForIdent('RoomAdvice')) !== $text) {
+                $this->SetValue('RoomAdvice', $text);
+            }
+        }
+    }
+
+    private function roomAdvisorEvaluate(int $now): array
+    {
+        $rings = json_decode((string) $this->ReadAttributeString('RoomAdvisorRing'), true);
+        $rings = is_array($rings) ? $rings : [];
+        $band = max(0.1, (float) $this->ReadPropertyFloat('RoomShiftBandK'));
+        $heating = $this->roomShiftHeating();
+        $newRings = [];
+        $rooms = [];
+        foreach ($this->roomAdvisorRooms() as $room) {
+            $thermostats = array_map(fn ($id) => $this->roomAdvisorThermostat((int) $id), $room['thermostats']);
+            $current = $this->heatAutoRoomValue($room['sensors']);
+            $entry = $rings[$room['key']] ?? [];
+            //ein neues Ziel oder andere Fuehler machen die alte Reihe wertlos
+            $signature = md5((string) json_encode([$room['target'], $room['sensors']]));
+            $ring = ($entry['sig'] ?? '') === $signature ? (array) ($entry['rows'] ?? []) : [];
+            if ($ring !== [] && $now - (int) $ring[count($ring) - 1][0] > 10800 + self::CURVEADVICE_SAMPLE_SECONDS) {
+                $ring = [];
+            }
+            if ($heating && $current !== null) {
+                $setpoints = [];
+                foreach ($thermostats as $t) {
+                    if ($t['setpoint'] !== null && $t['reachable'] !== false) {
+                        $setpoints[] = $t['setpoint'];
+                    }
+                }
+                $ring[] = [$now, round($current, 2), $setpoints === [] ? null : max($setpoints)];
+            }
+            $ring = array_values(array_filter($ring, fn ($row) => $row[0] > $now - self::CURVEADVICE_WINDOW_SECONDS));
+            $newRings[$room['key']] = ['sig' => $signature, 'rows' => $ring];
+            $span = $ring === [] ? 0 : $ring[count($ring) - 1][0] - $ring[0][0];
+            $ready = count($ring) >= self::CURVEADVICE_MIN_SAMPLES && $span >= self::CURVEADVICE_MIN_SPAN_SECONDS;
+            $mean = $ready ? array_sum(array_column($ring, 1)) / count($ring) : null;
+            $day = array_filter(array_column($ring, 2), fn ($v) => $v !== null);
+            $advice = HeishaRoomAdvice::advise($mean ?? (float) $room['target'], (float) $room['target'], $band, $thermostats, $day === [] ? null : (float) max($day));
+            if (!$ready) {
+                $advice['state'] = $current === null ? 'noData' : 'collecting';
+                $advice['action'] = 'none';
+                $advice['setpointC'] = null;
+            }
+            $rooms[] = [
+                'key'         => $room['key'],
+                'label'       => $room['label'],
+                'ready'       => $ready,
+                'currentC'    => $current === null ? null : round($current, 1),
+                'meanC'       => $mean === null ? null : round($mean, 1),
+                'targetC'     => (float) $room['target'],
+                'daySetpointC' => $day === [] ? null : (float) max($day),
+                'state'       => $advice['state'],
+                'action'      => $advice['action'],
+                'setpointC'   => $advice['setpointC'],
+                'offline'     => $advice['offline'],
+                'batteryLow'  => $advice['battery'],
+                'spread'      => $advice['spread'],
+                'thermostats' => $thermostats
+            ];
+        }
+        $this->WriteAttributeString('RoomAdvisorRing', json_encode((object) $newRings));
+        $cold = count(array_filter($rooms, fn ($r) => $r['action'] === 'checkHeat'));
+        return ['ts' => $now, 'bandK' => $band, 'curveHint' => $cold >= 2, 'rooms' => $rooms];
+    }
+
+    /** Eine Zeile je Raum, an dem etwas zu tun ist; passende und noch messende Raeume zusammengefasst. */
+    private function roomAdvisorText(array $result): string
+    {
+        $rooms = (array) ($result['rooms'] ?? []);
+        if ($rooms === []) {
+            return $this->Translate('No heated rooms found. The room advice needs the module Raumstruktur with temperature sensors.');
+        }
+        $lines = [];
+        $fine = [];
+        $collecting = [];
+        foreach ($rooms as $room) {
+            $parts = [];
+            $day = $room['daySetpointC'] === null ? '-' : $this->heatAutoNumber($room['daySetpointC']);
+            switch ($room['action']) {
+                case 'raiseSetpoint':
+                    $parts[] = sprintf($this->Translate('too cold: set the thermostats to %s °C (highest setpoint of the last day %s °C)'), $this->heatAutoNumber($room['setpointC']), $day);
+                    break;
+                case 'lowerSetpoint':
+                    $parts[] = sprintf($this->Translate('too warm: set the thermostats back to %s °C (highest setpoint of the last day %s °C)'), $this->heatAutoNumber($room['setpointC']), $day);
+                    break;
+                case 'checkHeat':
+                    $parts[] = sprintf($this->Translate('too cold although the thermostats ask for %s °C: check radiator and valve'), $day);
+                    break;
+                case 'checkValve':
+                    $parts[] = sprintf($this->Translate('too warm although the thermostats ask for only %s °C: another heat source or a valve that does not close'), $day);
+                    break;
+                default:
+                    if ($room['state'] === 'cold') {
+                        $parts[] = $this->Translate('too cold, no thermostat assigned');
+                    } elseif ($room['state'] === 'warm') {
+                        $parts[] = $this->Translate('too warm, no thermostat assigned');
+                    }
+            }
+            if ($room['offline'] !== []) {
+                $parts[] = sprintf($this->Translate('not reachable: %s'), implode(', ', $room['offline']));
+            }
+            if ($room['batteryLow'] !== []) {
+                $parts[] = sprintf($this->Translate('battery low: %s'), implode(', ', $room['batteryLow']));
+            }
+            if ($room['spread']) {
+                $set = [];
+                foreach ($room['thermostats'] as $t) {
+                    if ($t['setpoint'] !== null && $t['reachable'] !== false) {
+                        $set[] = $t['name'] . ' ' . $this->heatAutoNumber($t['setpoint']);
+                    }
+                }
+                $parts[] = sprintf($this->Translate('thermostats are set differently: %s'), implode(', ', $set));
+            }
+            if ($parts !== []) {
+                $values = $room['meanC'] === null ? '' : ' (' . sprintf($this->Translate('24 h mean %s °C, target %s °C'), $this->heatAutoNumber($room['meanC']), $this->heatAutoNumber($room['targetC'])) . ')';
+                $lines[] = $room['label'] . $values . ': ' . implode('; ', $parts) . '.';
+            }
+            if ($room['state'] === 'ok') {
+                $fine[] = $room['label'];
+            } elseif ($room['state'] === 'collecting') {
+                $collecting[] = $room['label'];
+            } elseif ($room['state'] === 'noData') {
+                $lines[] = $room['label'] . ': ' . $this->Translate('no current temperature') . '.';
+            }
+        }
+        if (!empty($result['curveHint'])) {
+            $lines[] = $this->Translate('Several rooms stay too cold although the thermostats are open: that points to the heating curve (see the heating curve advice).');
+        }
+        if ($fine !== []) {
+            $lines[] = sprintf($this->Translate('Fine: %s.'), implode(', ', $fine));
+        }
+        if ($collecting !== []) {
+            $lines[] = sprintf($this->Translate('Collecting data: %s.'), implode(', ', $collecting));
+        }
+        return implode("\n", $lines);
+    }
+
+    private function roomAdvisorStatusText(): string
+    {
+        $result = json_decode((string) $this->ReadAttributeString('RoomAdvisorResult'), true);
+        return is_array($result) ? $this->roomAdvisorText($result) : $this->Translate('Collecting room temperatures');
+    }
+
+    /** Raumliste, Thermostat-Auswahl und Vorschlag im Formular. */
+    private function patchRoomAdvisorForm(array &$elements)
+    {
+        $stored = [];
+        foreach ($this->roomAdvisorList('RoomAdvisorRooms') as $row) {
+            $stored[(string) ($row['Room'] ?? '')] = $row;
+        }
+        $values = [];
+        $options = [];
+        foreach ($this->heatAutoStructureRooms() as $room) {
+            $row = $stored[$room['key']] ?? [];
+            $names = [];
+            foreach ($room['thermostats'] as $setpointID) {
+                $names[] = $this->roomAdvisorThermostat((int) $setpointID)['name'];
+            }
+            $values[] = [
+                'Room'    => $room['key'],
+                'Name'    => $room['label'],
+                'Sensors' => count($room['sensors']),
+                'Found'   => $names === [] ? '-' : implode(', ', $names),
+                'Target'  => (float) ($row['Target'] ?? 0),
+                'Ignore'  => (bool) ($row['Ignore'] ?? false)
+            ];
+            $options[] = ['caption' => $room['label'], 'value' => $room['key']];
+        }
+        $this->patchFormElement($elements, 'RoomAdvisorRooms', function (&$element) use ($values) {
+            $element['values'] = $values;
+            $element['rowCount'] = max(3, min(14, count($values)));
+        });
+        $this->patchFormElement($elements, 'RoomAdvisorThermostats', function (&$element) use ($options) {
+            foreach ($element['columns'] as &$column) {
+                if ($column['name'] === 'Room') {
+                    $column['edit']['options'] = $options === [] ? [['caption' => '-', 'value' => '']] : $options;
+                }
+            }
+            unset($column);
+        });
+        $line = $this->ReadPropertyBoolean('RoomAdvisorEnabled') ? $this->roomAdvisorStatusText() : $this->Translate('ℹ️ The room advice is not used. Enable it above.');
+        $this->patchFormElement($elements, 'RoomAdvisorStatus', function (&$element) use ($line) {
+            $element['caption'] = $line;
+        });
+    }
+
+    /**
+     * Raumvorschlag (rein lesend): enabled, ts, curveHint, rooms[] (key, label, ready, currentC, meanC, targetC, daySetpointC,
+     * state ok|cold|warm|collecting|noData, action none|raiseSetpoint|lowerSetpoint|checkHeat|checkValve, setpointC, offline[],
+     * batteryLow[], spread, thermostats[] (instanceID, setpointID, name, setpoint, reachable, batteryLow)), text.
+     */
+    public function GetRoomAdvice()
+    {
+        $result = json_decode((string) $this->ReadAttributeString('RoomAdvisorResult'), true);
+        $result = is_array($result) ? $result : ['ts' => 0, 'curveHint' => false, 'rooms' => []];
+        return ['contractType' => 'roomAdvice', 'contractVersion' => '1.0', 'enabled' => $this->ReadPropertyBoolean('RoomAdvisorEnabled')] + $result
+            + ['text' => $this->roomAdvisorStatusText()];
     }
 
     // ------------------------------------------------------------------------------------------------

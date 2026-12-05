@@ -1,7 +1,7 @@
 # HeishaMon
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul_Version-1.47.1-blue)
+![Modul Version](https://img.shields.io/badge/Modul_Version-1.48.0-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGHeishaMon/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGHeishaMon/actions/workflows/check-style.yml)
@@ -187,6 +187,15 @@ Das Modul vergleicht das **24-Stunden-Mittel der Raumtemperatur** (dieselben Rä
 - Liegen die Räume außerhalb der Toleranz, nimmt das Modul an, dass 1 K Raumtemperatur etwa **2,5 K Vorlauftemperatur** braucht (grobe Schätzung, höchstens 4 K je Vorschlag, Vorlauf 20–55 °C), und verteilt die Änderung nach der mittleren Außentemperatur auf Kalt-Punkt und Mild-Punkt der Kurve (kalter Tag: vor allem der Kalt-Punkt). Alternativ nennt es die gleichwertige Änderung der Verschiebung „Normal“ im Zeitplan.
 - Der Vorschlag steht im Formular (Panel Zeitplan, unter der Raumführung) und in der Variable „Heizkurven-Vorschlag“; `HEISHA_GetCurveAdvice($id)` liefert ihn rein lesend (`ready`, `roomMeanC`, `targetC`, `errorK`, `outsideMeanC`, `deltaK` mit + = anheben, `curve` jetzt, `suggested`, `shiftK`, `reason`).
 - Nicht abgedeckt: Zone 2 und Direktbetrieb (ohne Heizkurve).
+
+### Raumvorschlag (optional, ab Version 1.48.0)
+
+Für jeden beheizten Raum des Moduls **Raumstruktur** vergleicht das Modul das **24-Stunden-Mittel der Raumtemperatur** mit einem **Ziel je Raum** (0 = allgemeine Ziel-Raumtemperatur der Raumführung, Toleranz wie dort) und sagt, was an den Thermostaten zu tun wäre. Es **schreibt nie** in Thermostate oder Wärmepumpe. Ab Werk aus, im Panel „Raumvorschlag“.
+
+- **Fühler:** mehrere je Raum (Median); eine Liste oder der führende Fühler aus der Raumstruktur haben Vorrang; Fühler in Thermostaten zählen nur, wenn es keine anderen gibt. Außenbereiche, Räume ohne Heizfläche und unbeheizte Räume bleiben außen vor.
+- **Thermostate:** werden unter den Geräten eines Raums erkannt (Comet WiFi, Matter, Z-Wave, Zigbee2MQTT); dafür müssen sie in der Raumstruktur dem Raum zugeordnet sein, oder man gibt sie in der zweiten Liste selbst an.
+- **Vorschläge** (nach mindestens 20 Stunden Heizbetrieb): zu kalt und Sollwert unter dem Ziel → höher stellen; zu kalt obwohl offen → Heizkörper und Ventil prüfen; zu warm → Sollwert senken, bzw. Ventil/Fremdwärme. Sofort: nicht erreichbar, Batterie schwach, verschieden gestellt. Bleiben mehrere Räume trotz offener Thermostate kalt, weist das Modul auf die Heizkurve hin.
+- Anzeige im Formular und in der Variable „Raumvorschlag“; `HEISHA_GetRoomAdvice($id)` (Vertrag `roomAdvice` 1.0): `enabled`, `ts`, `curveHint`, `rooms[]` (`key`, `label`, `ready`, `currentC`, `meanC`, `targetC`, `daySetpointC`, `state` ok|cold|warm|collecting|noData, `action` none|raiseSetpoint|lowerSetpoint|checkHeat|checkValve, `setpointC`, `offline[]`, `batteryLow[]`, `spread`, `thermostats[]`), `text`.
 
 ## Energiespar-Prüfung
 

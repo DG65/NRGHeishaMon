@@ -1002,6 +1002,75 @@
         },
         {
             "type": "ExpansionPanel",
+            "name": "RoomAdvisorPanel",
+            "caption": "🏠 Room advice (optional, display only)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "🆕 For every heated room of the module Raumstruktur the 24 hour mean of the room temperature is compared with its target, and the advice says what to do at the thermostats. Nothing is written to thermostats or heat pump. Off by default."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "RoomAdvisorEnabled",
+                            "caption": "Calculate a room advice (display only)"
+                        },
+                        {
+                            "type": "PopupButton",
+                            "caption": "How is the room advice calculated?",
+                            "width": "400px",
+                            "popup": {
+                                "caption": "How is the room advice calculated?",
+                                "items": [
+                                    {
+                                        "type": "Label",
+                                        "caption": "The rooms come from Raumstruktur. Rooms without a heating surface, unheated rooms and outdoor areas are left out. Several temperature sensors of a room are combined as median; sensors inside a thermostat only count if the room has no other. Thermostats are recognised among the devices of a room (Comet WiFi, Matter, Z-Wave, Zigbee2MQTT); you can name them yourself in the second list. Every 10 minutes the module notes the values while the heating is running, after at least 20 hours it compares the 24 hour mean with the target of the room (0 means the general target room temperature of the room-guided shift) and its tolerance. A room that is too cold although the thermostats ask for at least the target points to radiator, valve or, if it happens in several rooms, to the heating curve. The highest setpoint of the last day counts, so a weekly program with a night setback does not disturb. A change takes effect in the mean after about a day."
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "List",
+                    "name": "RoomAdvisorRooms",
+                    "caption": "Rooms and targets",
+                    "rowCount": 8,
+                    "add": false,
+                    "delete": false,
+                    "columns": [
+                        {"name": "Name", "caption": "Room", "width": "170px", "save": true},
+                        {"name": "Target", "caption": "Target °C (0 = general)", "width": "160px", "edit": {"type": "NumberSpinner", "digits": 1, "minimum": 0, "maximum": 28}},
+                        {"name": "Ignore", "caption": "Leave out", "width": "100px", "edit": {"type": "CheckBox"}},
+                        {"name": "Sensors", "caption": "Sensors", "width": "80px", "save": true},
+                        {"name": "Found", "caption": "Thermostats found", "width": "auto", "save": true},
+                        {"name": "Room", "caption": "Key", "width": "90px", "save": true, "visible": false}
+                    ],
+                    "values": []
+                },
+                {
+                    "type": "List",
+                    "name": "RoomAdvisorThermostats",
+                    "caption": "Own thermostats (replace the recognised ones of a room)",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {"name": "Room", "caption": "Room", "width": "200px", "add": "", "edit": {"type": "Select", "options": []}},
+                        {"name": "Variable", "caption": "Setpoint variable of the thermostat", "width": "auto", "add": 0, "edit": {"type": "SelectVariable"}}
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "name": "RoomAdvisorStatus",
+                    "caption": "ROOMADVISORSTATUS"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "name": "EnergyCheckPanel",
             "caption": "💡 Energy saving check",
             "items": []

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.48.0 — 2026-12-05
+
+Raumlogik und Raumvorschlag (Dietmar am 05.12.2026 freigegeben).
+
+- Neu: Optionaler **Raumvorschlag** (Eigenschaft `RoomAdvisorEnabled`, ab Werk aus, eigenes Panel): je beheiztem Raum der Raumstruktur 24-h-Mittel der Raumtemperatur gegen ein Ziel je Raum (0 = allgemeine Ziel-Raumtemperatur der Raumführung, Toleranz von dort). Vorschläge: Thermostate höher/niedriger stellen (höchster Sollwert des letzten Tages zählt, damit ein Wochenprogramm nicht stört), Heizkörper und Ventil prüfen, Ventil/Fremdwärme; sofort gemeldet: nicht erreichbare Thermostate, schwache Batterie, verschieden gestellte Thermostate. Zwei oder mehr trotz offener Thermostate zu kalte Räume ergeben den Hinweis auf die Heizkurve. Anzeige im Formular und in der Variable `RoomAdvice`; `HEISHA_GetRoomAdvice()` (Vertrag `roomAdvice` 1.0). **Es wird nichts in Thermostate oder Wärmepumpe geschrieben.**
+- Neu: Thermostate werden unter den Geräten eines Raums erkannt (Comet WiFi, Matter, Z-Wave, Zigbee2MQTT); eigene Zuordnung im Formular möglich. `thermostatInstanceIDs` und `temperatureIDs` der Raumstruktur werden genutzt, sobald sie geliefert werden.
+- Änderung: Die automatisch gefundenen Raumtemperaturen (Heizungs-Automatik, Raumführung, Heizkurven-Vorschlag, Sonnenwärme-Schutz) zählen jetzt **mehrere Fühler je Raum** (Median je Raum, dann Median über die Räume). Ausgenommen sind nach den Angaben der Raumstruktur (ab Vertrag 1.4) Außenbereiche, Räume ohne Heizfläche und unbeheizte Räume; der vom Nutzer eingetragene führende Fühler hat Vorrang; Fühler in Thermostaten zählen nur, wenn ein Raum keine anderen hat. Ohne diese Angaben gelten wie bisher die Ausschlusswörter.
+
 ## 1.47.1 — 2026-11-28
 
 - Fix: Der Heizkurven-Vorschlag beginnt seine 24-Stunden-Messreihe nach jeder Änderung neu, die die Vorlauftemperatur führt: Versatz der Raumführung, Zeitplan des Kanals Zone 1 Heizen oder die vier Punkte der Heizkurve (Fingerabdruck der drei Größen). Vorher zählte der Vorschlag eine schon umgesetzte Änderung doppelt (Befund 28.11.: Die Raumführung hob um 09:57 Uhr um 1 K an, der Vorschlag nannte noch einmal +1 K, weil die Messreihe die 20 Stunden davor enthielt). Folge: Nach einer Änderung dauert es wieder etwa 20 Stunden bis zum nächsten Vorschlag.

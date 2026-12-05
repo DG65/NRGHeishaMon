@@ -188,6 +188,15 @@ The module compares the **24 hour mean of the room temperature** (the same rooms
 - The advice is shown in the form (schedule panel, below the room guidance) and in the variable "Heating curve advice"; `HEISHA_GetCurveAdvice($id)` returns it read only (`ready`, `roomMeanC`, `targetC`, `errorK`, `outsideMeanC`, `deltaK` with + = raise, `curve` now, `suggested`, `shiftK`, `reason`).
 - Not covered: zone 2 and direct mode (no heating curve).
 
+### Room advice (optional, since version 1.48.0)
+
+For every heated room of the module **Raumstruktur** the module compares the **24 hour mean of the room temperature** with a **target per room** (0 = general target room temperature of the room guidance, same tolerance) and says what to do at the thermostats. It **never writes** to thermostats or heat pump. Off by default, panel "Room advice".
+
+- **Sensors:** several per room (median); a list or the leading sensor from Raumstruktur take precedence; sensors inside thermostats only count if there are no others. Outdoor areas, rooms without a heating surface and unheated rooms are left out.
+- **Thermostats:** recognised among the devices of a room (Comet WiFi, Matter, Z-Wave, Zigbee2MQTT); for that they have to be assigned to the room in Raumstruktur, or you name them yourself in the second list.
+- **Advice** (after at least 20 hours of heating): too cold and setpoint below target → set higher; too cold although open → check radiator and valve; too warm → lower the setpoint, or valve/other heat source. At once: unreachable, low battery, set differently. If several rooms stay cold although the thermostats are open, the module points to the heating curve.
+- Shown in the form and in the variable "Room advice"; `HEISHA_GetRoomAdvice($id)` (contract `roomAdvice` 1.0): `enabled`, `ts`, `curveHint`, `rooms[]` (`key`, `label`, `ready`, `currentC`, `meanC`, `targetC`, `daySetpointC`, `state` ok|cold|warm|collecting|noData, `action` none|raiseSetpoint|lowerSetpoint|checkHeat|checkValve, `setpointC`, `offline[]`, `batteryLow[]`, `spread`, `thermostats[]`), `text`.
+
 ## Energy saving check
 
 The **💡 Energy saving check** area in the instance configuration rates the settings received from the unit against reference values from the documented [HeishaMon example rulesets](https://github.com/heishamon/HeishaMon/tree/main/Examples/Rules) and the Panasonic service manual: cycling behavior (average runtime per compressor start), DHW target temperature and reheat delta, backup heater enable temperature and delay, heating-off threshold, heating curve target and pump duty. The check is **display only**; nothing is changed. The rated values are service settings of the heat pump: change them deliberately, and when in doubt with your installer.
