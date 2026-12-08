@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.49.0 — 2026-12-08
+
+Raumführung nach Thermostaten (Dietmar am 08.12.2026 freigegeben). Anlass: Die Raumführung verglich den Median aller Räume mit einem Ziel. Räume, die bewusst kühler gestellt sind, zogen den Versatz bis zum Anschlag hoch, obwohl ihre Thermostate zudrehten.
+
+- Neu: Option **„Jeden Raum an seinem Thermostat messen“** (Eigenschaft `RoomShiftThermostats`, ab Werk aus). Ziel je Raum = höchster Sollwert seiner erreichbaren Thermostate, höchstens die Ziel-Raumtemperatur (bzw. das Ziel dieses Raums aus dem Raumvorschlag); ohne Thermostat gilt das Ziel. Räume, Zuordnung und Ausblendung wie beim Raumvorschlag.
+- Regel: Aus dem 24-Stunden-Mittel des Abstands je Raum zählt der Anteil der Wohnfläche (`areaM2` der Raumstruktur), der um mehr als die Toleranz unter seinem Ziel liegt: ab 15 % wird der Versatz um 1 K angehoben, bis 5 % um 1 K gesenkt, dazwischen bleibt er. Haltezeit und Höchstversatz wie bisher; nach einem Anheben wartet das nächste Senken die dreifache Haltezeit.
+- Ohne gefundenes Thermostat arbeitet die Raumführung wie bisher, die Statuszeile weist darauf hin. Der Heizkurven-Vorschlag ruht, solange die Option wirkt. In Thermostate wird nichts geschrieben.
+- `HEISHA_GetSchedule()['roomShift']` zusätzlich: `basis` (`mean`|`thermostats`), `shortShare`, `shortRooms`; `meanC` ist bei `thermostats` leer.
+
 ## 1.48.0 — 2026-12-05
 
 Raumlogik und Raumvorschlag (Dietmar am 05.12.2026 freigegeben).

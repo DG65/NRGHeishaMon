@@ -188,6 +188,15 @@ The module compares the **24 hour mean of the room temperature** (the same rooms
 - The advice is shown in the form (schedule panel, below the room guidance) and in the variable "Heating curve advice"; `HEISHA_GetCurveAdvice($id)` returns it read only (`ready`, `roomMeanC`, `targetC`, `errorK`, `outsideMeanC`, `deltaK` with + = raise, `curve` now, `suggested`, `shiftK`, `reason`).
 - Not covered: zone 2 and direct mode (no heating curve).
 
+### Room guidance by thermostats (optional, since version 1.49.0)
+
+Without this option the room guidance compares the median of all rooms with one target. If you keep some rooms cooler on purpose, this drives the heating up although the thermostats there close. With **"Measure every room against its thermostat"**:
+
+- The target of a room is the setpoint of its thermostat (the highest if there are several), at most the target room temperature or the target of this room from the room advice. Rooms without a thermostat count with that target.
+- If rooms with **at least 15 % of the floor area** are below their target by more than the tolerance (24 hour mean), the offset is raised by 1 K; if it is **5 % or less**, it is lowered by 1 K. After a raise the next lowering waits three times as long.
+- The rooms come from Raumstruktur, the thermostats from Raumstruktur or from "Own thermostats" in the panel "Room advice". Your own sensor list of the heating automation does not apply here. Without any thermostat the room mean applies as before.
+- The curve advice rests meanwhile. Nothing is written to the thermostats.
+
 ### Room advice (optional, since version 1.48.0)
 
 For every heated room of the module **Raumstruktur** the module compares the **24 hour mean of the room temperature** with a **target per room** (0 = general target room temperature of the room guidance, same tolerance) and says what to do at the thermostats. It **never writes** to thermostats or heat pump. Off by default, panel "Room advice".

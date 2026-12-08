@@ -859,6 +859,30 @@
                     "maximum": 26
                 },
                 {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "RoomShiftThermostats",
+                            "caption": "🆕 Measure every room against its thermostat"
+                        },
+                        {
+                            "type": "PopupButton",
+                            "caption": "How does the guidance by thermostats work?",
+                            "width": "400px",
+                            "popup": {
+                                "caption": "How does the guidance by thermostats work?",
+                                "items": [
+                                    {
+                                        "type": "Label",
+                                        "caption": "Without this option the module compares the median of all rooms with the target. Rooms you deliberately keep cooler then pull the heating up, although their thermostats close. With this option every room is measured against its own target: the setpoint of its thermostat, but never more than the target room temperature (or the target of this room from the panel \"Room advice\"). Rooms without a thermostat count with that target. The offset is raised by 1 K if rooms with at least 15 % of the floor area are below their own target by more than the tolerance (24 hour mean), and lowered by 1 K if it is 5 % or less, so a tiny room does not drive the whole house. After a raise the next lowering waits three times as long. The rooms come from Raumstruktur (your own sensor list of the heating automation does not apply here); thermostats are taken from Raumstruktur or from \"Own thermostats\" in the panel \"Room advice\", and rooms hidden there do not count. As long as no thermostat is found, the room mean applies as before. The curve advice rests while this option is active. Nothing is written to the thermostats."
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "RoomShiftBandK",
                     "caption": "Tolerance around the target",

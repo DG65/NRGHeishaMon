@@ -188,6 +188,15 @@ Das Modul vergleicht das **24-Stunden-Mittel der Raumtemperatur** (dieselben Rä
 - Der Vorschlag steht im Formular (Panel Zeitplan, unter der Raumführung) und in der Variable „Heizkurven-Vorschlag“; `HEISHA_GetCurveAdvice($id)` liefert ihn rein lesend (`ready`, `roomMeanC`, `targetC`, `errorK`, `outsideMeanC`, `deltaK` mit + = anheben, `curve` jetzt, `suggested`, `shiftK`, `reason`).
 - Nicht abgedeckt: Zone 2 und Direktbetrieb (ohne Heizkurve).
 
+### Raumführung nach Thermostaten (optional, ab Version 1.49.0)
+
+Ohne diese Option vergleicht die Raumführung den Median aller Räume mit einem Ziel. Wer einzelne Räume bewusst kühler hält, treibt damit die Heizung hoch, obwohl die Thermostate dort zudrehen. Mit **„Jeden Raum an seinem Thermostat messen“** gilt:
+
+- Ziel je Raum ist der Sollwert seines Thermostats (bei mehreren der höchste), höchstens die Ziel-Raumtemperatur bzw. das Ziel dieses Raums aus dem Raumvorschlag. Räume ohne Thermostat zählen mit diesem Ziel.
+- Liegen Räume mit **mindestens 15 % der Wohnfläche** im 24-Stunden-Mittel um mehr als die Toleranz unter ihrem Ziel, wird der Versatz um 1 K angehoben; sind es **höchstens 5 %**, wird er um 1 K gesenkt. Nach einem Anheben wartet das nächste Senken dreimal so lang.
+- Die Räume kommen aus der Raumstruktur, die Thermostate aus der Raumstruktur oder aus „Eigene Thermostate“ im Panel „Raumvorschlag“. Die eigene Fühlerliste der Heizungs-Automatik gilt hier nicht. Ohne gefundenes Thermostat bleibt es beim Raum-Mittel.
+- Der Heizkurven-Vorschlag ruht so lange. In die Thermostate wird nichts geschrieben.
+
 ### Raumvorschlag (optional, ab Version 1.48.0)
 
 Für jeden beheizten Raum des Moduls **Raumstruktur** vergleicht das Modul das **24-Stunden-Mittel der Raumtemperatur** mit einem **Ziel je Raum** (0 = allgemeine Ziel-Raumtemperatur der Raumführung, Toleranz wie dort) und sagt, was an den Thermostaten zu tun wäre. Es **schreibt nie** in Thermostate oder Wärmepumpe. Ab Werk aus, im Panel „Raumvorschlag“.

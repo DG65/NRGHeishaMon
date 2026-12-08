@@ -137,6 +137,9 @@ class HeishaMon extends IPSModule
         '1.48.0' => [
             'New: optional room advice (off by default): for every heated room of Raumstruktur the module compares the 24 hour mean of the room temperature with a target per room and says what to do at the thermostats (set them higher or lower, check radiator and valve), and names thermostats that are unreachable, low on battery or set differently. It only shows the advice and never writes to thermostats or heat pump.',
             'Change: the automatically found room temperatures now count several sensors per room (median per room, then over the rooms), and rooms without a heating surface, unheated rooms and outdoor areas as entered in Raumstruktur are left out.'
+        ],
+        '1.49.0' => [
+            'New: the room-guided shift can measure every room against its thermostat (off by default). Rooms you keep cooler no longer drive the heating up; a floor-area share decides whether the offset is raised or lowered, and the curve advice rests meanwhile. Assign the thermostats in Raumstruktur or in the panel "Room advice".'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -3420,7 +3423,7 @@ class HeishaMon extends IPSModule
                     $thermostats = array_values(array_unique($listedThermostats !== [] ? $listedThermostats : $setpoints));
                     if ($sensors !== [] || $thermostats !== []) {
                         $key = (string) ($room['key'] ?? '');
-                        $rooms[] = ['key' => $key !== '' ? $key : $label, 'label' => $label, 'sensors' => $sensors, 'thermostats' => $thermostats];
+                        $rooms[] = ['key' => $key !== '' ? $key : $label, 'label' => $label, 'sensors' => $sensors, 'thermostats' => $thermostats, 'area' => (float) ($room['areaM2'] ?? 0)];
                     }
                 }
             }
@@ -3967,6 +3970,11 @@ class HeishaMon extends IPSModule
         $this->RegisterAttributeString('RoomShiftRing', '[]');
         $this->RegisterAttributeInteger('RoomShiftSampleAt', 0);
         $this->RegisterAttributeString('RoomShiftReason', '');
+        //Raumfuehrung nach Thermostaten (seit 1.49.0): jeder Raum wird an seinem eigenen Ziel gemessen
+        $this->RegisterPropertyBoolean('RoomShiftThermostats', false);
+        $this->RegisterAttributeString('RoomShiftRoomRing', '{}');
+        $this->RegisterAttributeString('RoomShiftRoomResult', '');
+        $this->RegisterAttributeInteger('RoomShiftLastStep', 0);
         //Sonnenwaerme der Verschattung als zusaetzliche Eingangsgroesse (seit 1.45.0): senkt die Verschiebung der Heiz-Kanaele zeitweise ab
         //seit 1.46.0 ist die Eigenschaft nur noch Quelle der einmaligen Uebernahme in die Schaltvariable (RoomShift_SolarAssist); der Zustand liegt im Attribut
         $this->RegisterPropertyBoolean('RoomShiftSolarEnabled', false);
@@ -4024,6 +4032,9 @@ class HeishaMon extends IPSModule
             //Raumfuehrung aus: der Versatz entfaellt, der Plan gilt wieder unveraendert
             $this->WriteAttributeInteger('RoomShiftOffset', 0);
             $this->WriteAttributeString('RoomShiftRing', '[]');
+            $this->WriteAttributeString('RoomShiftRoomRing', '{}');
+            $this->WriteAttributeString('RoomShiftRoomResult', '');
+            $this->WriteAttributeInteger('RoomShiftLastStep', 0);
             if (@$this->GetIDForIdent('RoomShift_Offset') !== false) {
                 $this->MaintainVariable('RoomShift_Offset', $this->Translate('Room-guided shift offset'), VARIABLETYPE_INTEGER, [], 277, false);
             }
@@ -4154,6 +4165,13 @@ class HeishaMon extends IPSModule
             $this->WriteAttributeString('RoomShiftReason', 'The heating is not running');
             return;
         }
+        if ($this->ReadPropertyBoolean('RoomShiftThermostats')) {
+            $thermostatRooms = $this->roomShiftThermostatRooms();
+            if ($this->roomShiftHasThermostat($thermostatRooms)) {
+                $this->roomShiftThermostatTick($thermostatRooms, $now);
+                return;
+            }
+        }
         $rooms = $this->heatAutoRooms();
         if ($rooms['mean'] === null || $rooms['count'] < 1 || ($rooms['mode'] === 'none')) {
             $this->WriteAttributeString('RoomShiftReason', 'No rooms with a valid temperature');
@@ -4194,14 +4212,125 @@ class HeishaMon extends IPSModule
             $this->WriteAttributeString('RoomShiftReason', $mean > $target + $band || $mean < $target - $band ? 'The offset limit is reached' : 'The rooms are within the target band');
             return;
         }
+        $this->roomShiftApply($offset, $new, $now);
+        $this->LogMessage(sprintf('Room-guided shift: offset %+d -> %+d K (24 h room mean %.1f C, target %.1f C +/- %.1f K)', $offset, $new, $mean, $target, $band), KL_MESSAGE);
+    }
+
+    /** Neuen Versatz uebernehmen; beide Messreihen beginnen danach neu. */
+    private function roomShiftApply(int $offset, int $new, int $now)
+    {
         $this->WriteAttributeInteger('RoomShiftOffset', $new);
         $this->WriteAttributeInteger('RoomShiftChangedAt', $now);
+        $this->WriteAttributeInteger('RoomShiftLastStep', $new > $offset ? 1 : -1);
         $this->WriteAttributeString('RoomShiftRing', '[]');
+        $this->WriteAttributeString('RoomShiftRoomRing', '{}');
         $this->WriteAttributeString('RoomShiftReason', 'Offset changed');
         if (@$this->GetIDForIdent('RoomShift_Offset') !== false) {
             $this->SetValue('RoomShift_Offset', $new);
         }
-        $this->LogMessage(sprintf('Room-guided shift: offset %+d -> %+d K (24 h room mean %.1f C, target %.1f C +/- %.1f K)', $offset, $new, $mean, $target, $band), KL_MESSAGE);
+    }
+
+    /**
+     * Raeume der Raumfuehrung nach Thermostaten (dieselben wie beim Raumvorschlag, mit dessen Ziel je Raum, Ausblendung und
+     * eigener Thermostat-Zuordnung) mit dem aktuellen Abstand zum eigenen Ziel. Raeume ohne gueltigen Messwert fehlen.
+     */
+    private function roomShiftThermostatRooms(): array
+    {
+        $rooms = [];
+        foreach ($this->roomAdvisorRooms() as $room) {
+            $current = $this->heatAutoRoomValue($room['sensors']);
+            if ($current === null) {
+                continue;
+            }
+            $setpoints = [];
+            foreach ($room['thermostats'] as $id) {
+                $thermostat = $this->roomAdvisorThermostat((int) $id);
+                if ($thermostat['setpoint'] !== null && $thermostat['reachable'] !== false) {
+                    $setpoints[] = $thermostat['setpoint'];
+                }
+            }
+            $target = HeishaRoomAdvice::guidanceTarget($setpoints, (float) $room['target']);
+            $rooms[] = [
+                'key'        => (string) $room['key'],
+                'label'      => (string) $room['label'],
+                'area'       => (float) ($room['area'] ?? 0),
+                'deviationK' => round($current - $target, 2),
+                'thermostat' => $setpoints !== []
+            ];
+        }
+        return $rooms;
+    }
+
+    private function roomShiftHasThermostat(array $rooms): bool
+    {
+        return array_filter($rooms, fn ($room) => $room['thermostat']) !== [];
+    }
+
+    /** Fuehrt die Raumfuehrung gerade nach den Thermostaten? */
+    private function roomShiftByThermostats(): bool
+    {
+        return $this->ReadPropertyBoolean('RoomShiftEnabled') && $this->ReadPropertyBoolean('RoomShiftThermostats')
+            && $this->roomShiftHasThermostat($this->roomShiftThermostatRooms());
+    }
+
+    private function roomShiftThermostatTick(array $rooms, int $now)
+    {
+        //ein anderes Ziel oder eine andere Zuordnung macht die alte Reihe wertlos
+        $signature = md5((string) json_encode([(float) $this->ReadPropertyFloat('RoomShiftTargetC'), (string) $this->ReadPropertyString('RoomAdvisorRooms'), (string) $this->ReadPropertyString('RoomAdvisorThermostats')]));
+        $stored = json_decode((string) $this->ReadAttributeString('RoomShiftRoomRing'), true);
+        $ring = is_array($stored) && ($stored['sig'] ?? '') === $signature ? (array) ($stored['rows'] ?? []) : [];
+        if ($ring !== [] && $now - (int) $ring[count($ring) - 1][0] > 10800) {
+            $ring = [];
+        }
+        $ring[] = [$now, array_column($rooms, 'deviationK', 'key')];
+        $ring = array_values(array_filter($ring, fn ($row) => $row[0] > $now - self::ROOMSHIFT_WINDOW_SECONDS));
+        $this->WriteAttributeString('RoomShiftRoomRing', json_encode(['sig' => $signature, 'rows' => $ring]));
+
+        if (count($ring) < self::ROOMSHIFT_MIN_SAMPLES || $ring[count($ring) - 1][0] - $ring[0][0] < self::ROOMSHIFT_MIN_SPAN_SECONDS) {
+            $this->WriteAttributeString('RoomShiftReason', 'Collecting room temperatures');
+            return;
+        }
+        //je Raum das 24-h-Mittel des Abstands; ein Raum mit Messwerten in weniger als der halben Reihe zaehlt nicht
+        $means = [];
+        foreach ($rooms as $room) {
+            $values = [];
+            foreach ($ring as $row) {
+                if (isset($row[1][$room['key']])) {
+                    $values[] = (float) $row[1][$room['key']];
+                }
+            }
+            if (count($values) * 2 >= count($ring)) {
+                $means[] = ['deviationK' => round(array_sum($values) / count($values), 2)] + $room;
+            }
+        }
+        $band = max(0.1, (float) $this->ReadPropertyFloat('RoomShiftBandK'));
+        $result = HeishaRoomAdvice::guidanceStep($means, $band);
+        $this->WriteAttributeString('RoomShiftRoomResult', json_encode(['ts' => $now, 'share' => round($result['share'], 3), 'short' => $result['short']]));
+
+        $hold = max(6, (int) $this->ReadPropertyInteger('RoomShiftHoldHours')) * 3600;
+        $since = $now - (int) $this->ReadAttributeInteger('RoomShiftChangedAt');
+        if ($since < $hold) {
+            $this->WriteAttributeString('RoomShiftReason', 'Waiting after the last change');
+            return;
+        }
+        if ($result['step'] === 0) {
+            $this->WriteAttributeString('RoomShiftReason', 'Only a small part of the house is too cold: no change');
+            return;
+        }
+        //gegen taegliches Hin und Her: nach einem Anheben dauert das naechste Senken dreimal so lang
+        if ($result['step'] < 0 && (int) $this->ReadAttributeInteger('RoomShiftLastStep') > 0 && $since < 3 * $hold) {
+            $this->WriteAttributeString('RoomShiftReason', 'Waiting longer before lowering again after a raise');
+            return;
+        }
+        $max = max(1, min(5, (int) $this->ReadPropertyInteger('RoomShiftMaxOffset')));
+        $offset = (int) $this->ReadAttributeInteger('RoomShiftOffset');
+        $new = max(-$max, min($max, $offset + $result['step']));
+        if ($new === $offset) {
+            $this->WriteAttributeString('RoomShiftReason', 'The offset limit is reached');
+            return;
+        }
+        $this->roomShiftApply($offset, $new, $now);
+        $this->LogMessage(sprintf('Room-guided shift by thermostats: offset %+d -> %+d K (%.0f %% of the area below its target)', $offset, $new, $result['share'] * 100), KL_MESSAGE);
     }
 
     /** Zustand der Raumfuehrung fuer GetSchedule(). */
@@ -4212,12 +4341,17 @@ class HeishaMon extends IPSModule
         $ring = is_array($ring) ? $ring : [];
         $mean = $ring === [] ? null : $this->roomShiftMean($ring, time());
         $reason = (string) $this->ReadAttributeString('RoomShiftReason');
+        $byThermostats = $this->roomShiftByThermostats();
+        $result = $byThermostats ? json_decode((string) $this->ReadAttributeString('RoomShiftRoomResult'), true) : null;
         return [
+            'basis'     => $byThermostats ? 'thermostats' : 'mean',
+            'shortShare' => is_array($result) ? (float) $result['share'] : null,
+            'shortRooms' => is_array($result) ? (array) $result['short'] : [],
             'enabled'   => $enabled,
             'offset'    => $enabled ? (int) $this->ReadAttributeInteger('RoomShiftOffset') : 0,
             'targetC'   => (float) $this->ReadPropertyFloat('RoomShiftTargetC'),
             'bandK'     => (float) $this->ReadPropertyFloat('RoomShiftBandK'),
-            'meanC'     => $mean === null ? null : round($mean, 1),
+            'meanC'     => $mean === null || $byThermostats ? null : round($mean, 1),
             'changedAt' => (int) $this->ReadAttributeInteger('RoomShiftChangedAt'),
             'reason'    => $enabled && $reason !== '' ? $this->Translate($reason) : '',
             'solar'     => $this->roomShiftSolarInfo()
@@ -4231,9 +4365,22 @@ class HeishaMon extends IPSModule
             return $this->Translate('ℹ️ The room-guided shift is not used. Enable it above.');
         }
         $info = $this->roomShiftInfo();
-        $line = sprintf($this->Translate('🏠 Room-guided shift: offset %+d K, target %s °C.'), $info['offset'], $this->heatAutoNumber($info['targetC']));
-        if ($info['meanC'] !== null) {
-            $line .= ' ' . sprintf($this->Translate('24 h room mean %s °C.'), $this->heatAutoNumber($info['meanC']));
+        if ($info['basis'] === 'thermostats') {
+            $rooms = $this->roomShiftThermostatRooms();
+            $line = sprintf($this->Translate('🏠 Room-guided shift by thermostats: offset %+d K, at most %s °C. %d rooms, %d with a thermostat.'), $info['offset'], $this->heatAutoNumber($info['targetC']), count($rooms), count(array_filter($rooms, fn ($r) => $r['thermostat'])));
+            if ($info['shortShare'] !== null) {
+                $line .= ' ' . ($info['shortRooms'] === []
+                    ? $this->Translate('All rooms reach their own target.')
+                    : sprintf($this->Translate('Below their own target: %s (%d %% of the area).'), implode(', ', $info['shortRooms']), (int) round($info['shortShare'] * 100)));
+            }
+        } else {
+            $line = sprintf($this->Translate('🏠 Room-guided shift: offset %+d K, target %s °C.'), $info['offset'], $this->heatAutoNumber($info['targetC']));
+            if ($info['meanC'] !== null) {
+                $line .= ' ' . sprintf($this->Translate('24 h room mean %s °C.'), $this->heatAutoNumber($info['meanC']));
+            }
+            if ($this->ReadPropertyBoolean('RoomShiftThermostats')) {
+                $line .= ' ' . $this->Translate('⚠️ No thermostat found in the rooms, so the room mean applies. Assign the thermostats in Raumstruktur or in the panel "Room advice".');
+            }
         }
         if ($info['reason'] !== '') {
             $line .= ' ' . $info['reason'] . '.';
@@ -4303,6 +4450,11 @@ class HeishaMon extends IPSModule
     private function curveAdvisorSample(int $now): array
     {
         $base = ['ts' => $now, 'ready' => false, 'reason' => ''];
+        //Mit Raumfuehrung nach Thermostaten widerspraeche ein Vorschlag aus dem Raummittel der Fuehrung: er ruht
+        if ($this->roomShiftByThermostats()) {
+            $this->WriteAttributeString('CurveAdvisorRing', '[]');
+            return ['reason' => 'The curve advice rests while the room guidance follows the thermostats'] + $base;
+        }
         $ring = json_decode((string) $this->ReadAttributeString('CurveAdvisorRing'), true);
         $ring = is_array($ring) ? $ring : [];
         $outsideID = $this->idForIdent('Outside_Temp');

@@ -22,6 +22,57 @@ class HeishaRoomAdvice
     public const SPREAD_K = 1.0;
     public const SETPOINT_MARGIN_K = 0.4;
 
+    /** Raumfuehrung nach Thermostaten (seit 1.49.0): Flaechenanteil zu kalter Raeume, ab dem angehoben bzw. bis zu dem gesenkt wird. */
+    public const SHORT_SHARE_RAISE = 0.15;
+    public const SHORT_SHARE_LOWER = 0.05;
+
+    /** Ausserhalb dieses Bereichs gilt ein Thermostat-Sollwert nicht als Wunschtemperatur. */
+    public const SETPOINT_MIN_C = 5.0;
+    public const SETPOINT_MAX_C = 30.0;
+
+    /**
+     * Ziel eines Raums fuer die Raumfuehrung: sein Thermostat, aber nie ueber dem Ziel (ein voll aufgedrehtes Thermostat darf die
+     * Vorlauftemperatur nicht hochtreiben); ohne Thermostat das Ziel. Von mehreren Thermostaten zaehlt das hoechste.
+     *
+     * @param array<int, ?float> $setpoints
+     */
+    public static function guidanceTarget(array $setpoints, float $target): float
+    {
+        $valid = array_filter($setpoints, fn ($v) => $v !== null && $v >= self::SETPOINT_MIN_C && $v <= self::SETPOINT_MAX_C);
+        return $valid === [] ? $target : min($target, (float) max($valid));
+    }
+
+    /**
+     * Schritt der Raumfuehrung nach Thermostaten: +1 anheben, -1 senken, 0 halten. Entscheidend ist der Flaechenanteil der Raeume,
+     * die unter ihrem eigenen Ziel liegen - so zieht ein winziger Raum nicht das ganze Haus hoch. Raeume ohne Flaechenangabe
+     * zaehlen mit der mittleren Flaeche der anderen.
+     *
+     * @param array<int, array{label: string, deviationK: float, area: float}> $rooms
+     * @return array{step: int, share: float, short: string[]}
+     */
+    public static function guidanceStep(array $rooms, float $band): array
+    {
+        $known = array_filter(array_column($rooms, 'area'), fn ($a) => $a > 0);
+        $fallback = $known === [] ? 1.0 : array_sum($known) / count($known);
+        $total = 0.0;
+        $cold = 0.0;
+        $short = [];
+        foreach ($rooms as $room) {
+            $area = $room['area'] > 0 ? (float) $room['area'] : $fallback;
+            $total += $area;
+            if ($room['deviationK'] < -$band) {
+                $cold += $area;
+                $short[] = (string) $room['label'];
+            }
+        }
+        if ($total <= 0) {
+            return ['step' => 0, 'share' => 0.0, 'short' => []];
+        }
+        $share = $cold / $total;
+        $step = $share >= self::SHORT_SHARE_RAISE ? 1 : ($share <= self::SHORT_SHARE_LOWER ? -1 : 0);
+        return ['step' => $step, 'share' => $share, 'short' => $short];
+    }
+
     public static function isSetpointIdent(string $ident, string $moduleID): bool
     {
         if ($ident === 'Setpoint') {
