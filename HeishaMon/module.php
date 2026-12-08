@@ -140,6 +140,9 @@ class HeishaMon extends IPSModule
         ],
         '1.49.0' => [
             'New: the room-guided shift can measure every room against its thermostat (off by default). Rooms you keep cooler no longer drive the heating up; a floor-area share decides whether the offset is raised or lowered, and the curve advice rests meanwhile. Assign the thermostats in Raumstruktur or in the panel "Room advice".'
+        ],
+        '1.49.1' => [
+            'Fix: in the guidance by thermostats, warmth above the target (for example at night with a lowered setpoint) no longer makes up for a shortfall during the day.'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -4290,13 +4293,14 @@ class HeishaMon extends IPSModule
             $this->WriteAttributeString('RoomShiftReason', 'Collecting room temperatures');
             return;
         }
-        //je Raum das 24-h-Mittel des Abstands; ein Raum mit Messwerten in weniger als der halben Reihe zaehlt nicht
+        //je Raum das 24-h-Mittel der Unterschreitung; ein Raum mit Messwerten in weniger als der halben Reihe zaehlt nicht.
+        //Seit 1.49.1 zaehlt Waerme ueber dem Ziel als 0: sonst gliche z. B. die Nacht mit abgesenktem Sollwert einen am Tag zu kalten Raum aus.
         $means = [];
         foreach ($rooms as $room) {
             $values = [];
             foreach ($ring as $row) {
                 if (isset($row[1][$room['key']])) {
-                    $values[] = (float) $row[1][$room['key']];
+                    $values[] = min(0.0, (float) $row[1][$room['key']]);
                 }
             }
             if (count($values) * 2 >= count($ring)) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.1 — 2026-12-08
+
+- Fix (Raumführung nach Thermostaten): Je Raum wird nur noch die **Unterschreitung** über 24 Stunden gemittelt, Wärme über dem Ziel zählt als 0. Vorher hob ein Überschuss die Unterschreitung auf: Bei Wochenplänen mit Absenkung hätte die Nacht (Raum wärmer als der abgesenkte Sollwert) einen am Tag zu kalten Raum als zufrieden erscheinen lassen, und der Versatz wäre gesenkt statt angehoben worden. Aufgefallen vor dem ersten Einsatz.
+
 ## 1.49.0 — 2026-12-08
 
 Raumführung nach Thermostaten (Dietmar am 08.12.2026 freigegeben). Anlass: Die Raumführung verglich den Median aller Räume mit einem Ziel. Räume, die bewusst kühler gestellt sind, zogen den Versatz bis zum Anschlag hoch, obwohl ihre Thermostate zudrehten.

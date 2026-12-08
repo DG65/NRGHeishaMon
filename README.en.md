@@ -193,6 +193,7 @@ The module compares the **24 hour mean of the room temperature** (the same rooms
 Without this option the room guidance compares the median of all rooms with one target. If you keep some rooms cooler on purpose, this drives the heating up although the thermostats there close. With **"Measure every room against its thermostat"**:
 
 - The target of a room is the setpoint of its thermostat (the highest if there are several), at most the target room temperature or the target of this room from the room advice. Rooms without a thermostat count with that target.
+- Only the shortfall is averaged: warmth above the target (for example at night with a lowered setpoint) does not make up for a room that is too cold during the day (since 1.49.1).
 - If rooms with **at least 15 % of the floor area** are below their target by more than the tolerance (24 hour mean), the offset is raised by 1 K; if it is **5 % or less**, it is lowered by 1 K. After a raise the next lowering waits three times as long.
 - The rooms come from Raumstruktur, the thermostats from Raumstruktur or from "Own thermostats" in the panel "Room advice". Your own sensor list of the heating automation does not apply here. Without any thermostat the room mean applies as before.
 - The curve advice rests meanwhile. Nothing is written to the thermostats.

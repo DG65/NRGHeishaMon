@@ -193,6 +193,7 @@ Das Modul vergleicht das **24-Stunden-Mittel der Raumtemperatur** (dieselben Rä
 Ohne diese Option vergleicht die Raumführung den Median aller Räume mit einem Ziel. Wer einzelne Räume bewusst kühler hält, treibt damit die Heizung hoch, obwohl die Thermostate dort zudrehen. Mit **„Jeden Raum an seinem Thermostat messen“** gilt:
 
 - Ziel je Raum ist der Sollwert seines Thermostats (bei mehreren der höchste), höchstens die Ziel-Raumtemperatur bzw. das Ziel dieses Raums aus dem Raumvorschlag. Räume ohne Thermostat zählen mit diesem Ziel.
+- Gemittelt wird nur die Unterschreitung: Wärme über dem Ziel (z. B. nachts bei abgesenktem Sollwert) gleicht einen am Tag zu kalten Raum nicht aus (ab 1.49.1).
 - Liegen Räume mit **mindestens 15 % der Wohnfläche** im 24-Stunden-Mittel um mehr als die Toleranz unter ihrem Ziel, wird der Versatz um 1 K angehoben; sind es **höchstens 5 %**, wird er um 1 K gesenkt. Nach einem Anheben wartet das nächste Senken dreimal so lang.
 - Die Räume kommen aus der Raumstruktur, die Thermostate aus der Raumstruktur oder aus „Eigene Thermostate“ im Panel „Raumvorschlag“. Die eigene Fühlerliste der Heizungs-Automatik gilt hier nicht. Ohne gefundenes Thermostat bleibt es beim Raum-Mittel.
 - Der Heizkurven-Vorschlag ruht so lange. In die Thermostate wird nichts geschrieben.
