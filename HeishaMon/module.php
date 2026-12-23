@@ -151,6 +151,9 @@ class HeishaMon extends IPSModule
         '1.50.0' => [
             'New: the module takes over the address the HeishaMon board reports itself, so the reboot watchdog and the ruleset upload keep working when the router gives the board another address.',
             'New: panel "Firmware of the HeishaMon board": check GitHub for a new firmware and install it on the board at the push of a button (optional daily check, off by default).'
+        ],
+        '1.50.1' => [
+            'Fix: installing a firmware from version 1.50.0 froze the board until it was powered off. The module now sends the file first and the checksum second, like the firmware page of the board.'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier

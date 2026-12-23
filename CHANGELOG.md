@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.50.1 — 2026-12-23
+
+- Fix (Firmware aufspielen): In 1.50.0 fror die Platine beim Aufspielen ein. Ihr Webserver, MQTT und damit alle Werte fielen aus, nur eine Stromtrennung half; die alte Firmware blieb erhalten. Ursache: Das Modul schickte erst die Prüfsumme und dann die Datei. Mit dieser Reihenfolge gerät der Webserver der Firmware v4.4.1 beim Einlesen in eine Endlosschleife. Jetzt gilt die Reihenfolge der Firmware-Seite der Platine: erst die Datei, dann die Prüfsumme.
+- Belegt durch einen Nachbau mit dem Original-Webserver aus v4.4.1 (alte Reihenfolge: Hänger; neue Reihenfolge: alle geprüften Paketaufteilungen laufen durch, Daten bitgleich). **Am echten Gerät noch nicht erprobt** – beim ersten Aufspielen ein USB-C-Kabel bereithalten.
+
 ## 1.50.0 — 2026-12-23
 
 Adresse und Firmware der Platine (Dietmar am 23.12.2026 freigegeben). Anlass: Im Modul stand noch die alte IP-Adresse der Platine, der Neustart-Wächter war dadurch unbemerkt wirkungslos.

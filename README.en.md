@@ -215,6 +215,8 @@ For every heated room of the module **Raumstruktur** the module compares the **2
 
 "Install the latest firmware on the board" loads the file from GitHub and transfers it the way the firmware page of the board does. It takes one to two minutes; the heat pump keeps running. **Do not switch off the board during this time** — a wrong or incomplete firmware can only be repaired by cable. The module therefore writes only if the board type (large or small) is certain, the checksums of the release match and the file belongs to the board type; a newer installed version is never overwritten. The Symcon server needs internet access and the board must be reachable via HTTP.
 
+**Do not install with version 1.50.0:** the board freezes until it is powered off; fixed in 1.50.1. The fix has been reproduced against the web server of firmware v4.4.1 but not yet tried on a real device. Have a USB-C cable ready for the first installation.
+
 ## Energy saving check
 
 The **💡 Energy saving check** area in the instance configuration rates the settings received from the unit against reference values from the documented [HeishaMon example rulesets](https://github.com/heishamon/HeishaMon/tree/main/Examples/Rules) and the Panasonic service manual: cycling behavior (average runtime per compressor start), DHW target temperature and reheat delta, backup heater enable temperature and delay, heating-off threshold, heating curve target and pump duty. The check is **display only**; nothing is changed. The rated values are service settings of the heat pump: change them deliberately, and when in doubt with your installer.

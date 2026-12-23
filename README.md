@@ -215,6 +215,8 @@ Für jeden beheizten Raum des Moduls **Raumstruktur** vergleicht das Modul das *
 
 „Neueste Firmware auf die Platine spielen“ lädt die Datei von GitHub und überträgt sie so wie die Firmware-Seite der Platine. Das dauert ein bis zwei Minuten; die Wärmepumpe läuft weiter. **Die Platine in dieser Zeit nicht ausschalten** — eine falsche oder halbe Firmware lässt sich nur per Kabel beheben. Geschrieben wird deshalb nur, wenn der Platinentyp (groß oder klein) sicher ist, die Prüfsummen der Veröffentlichung stimmen und die Datei zum Platinentyp passt; eine neuere installierte Version wird nie überschrieben. Zum Laden braucht der Symcon-Server Internetzugang und die Platine muss per HTTP erreichbar sein.
 
+**Nicht mit Version 1.50.0 aufspielen:** Dabei friert die Platine ein, bis man ihr den Strom nimmt; behoben in 1.50.1. Die Korrektur ist mit dem Webserver der Firmware v4.4.1 nachgestellt, am echten Gerät aber noch nicht erprobt. Halte beim ersten Aufspielen ein USB-C-Kabel bereit.
+
 ## Energiespar-Prüfung
 
 Der Bereich **💡 Energiespar-Prüfung** in der Instanz-Konfiguration bewertet die von der Anlage empfangenen Einstellwerte anhand von Richtwerten aus den dokumentierten [HeishaMon-Beispielregelwerken](https://github.com/heishamon/HeishaMon/tree/main/Examples/Rules) und dem Panasonic-Servicehandbuch: Taktverhalten (mittlere Laufzeit je Verdichterstart), Warmwasser-Sollwert und -Nachheizdelta, Heizstab-Freigabetemperatur und -Verzögerung, Heizgrenze, Heizkurven-Sollwert und Pumpenansteuerung. Die Prüfung ist **reine Anzeige** — es wird nichts verändert. Die bewerteten Werte sind Service-Einstellungen der Wärmepumpe: Änderungen bewusst vornehmen, im Zweifel mit dem Fachbetrieb.

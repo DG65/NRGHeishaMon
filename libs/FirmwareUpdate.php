@@ -405,7 +405,17 @@ trait HeishaFirmwareUpdate
         return $body === false ? [0, ''] : [(int) curl_getinfo($ch, CURLINFO_HTTP_CODE), (string) $body];
     }
 
-    /** Wie das Formular der Firmware-Seite: erst die Pruefsumme, dann die Datei. Rueckgabe: [Status, Antwort] */
+    /**
+     * Formularfelder wie bei der Firmware-Seite der Platine: ERST die Datei, DANN die Pruefsumme.
+     * Die Reihenfolge ist zwingend: Steht die Pruefsumme vorn, haengt sich der Webserver der
+     * Platine (v4.4.1) beim Einlesen in einer Endlosschleife auf, und nur Strom weg hilft.
+     */
+    protected function firmwareUploadFields(string $md5, string $name, string $binary): array
+    {
+        return ['firmware' => new CURLStringFile($binary, $name, 'application/octet-stream'), 'md5' => $md5];
+    }
+
+    /** Aufspielen ueber die Firmware-Seite. Rueckgabe: [Status, Antwort] */
     protected function uploadFirmware(string $url, string $md5, string $name, string $binary): array
     {
         $ch = curl_init($url);
@@ -414,7 +424,7 @@ trait HeishaFirmwareUpdate
             CURLOPT_POST           => true,
             //ohne "Expect", das der kleine Webserver nicht beantwortet
             CURLOPT_HTTPHEADER     => ['Expect:'],
-            CURLOPT_POSTFIELDS     => ['md5' => $md5, 'firmware' => new CURLStringFile($binary, $name, 'application/octet-stream')],
+            CURLOPT_POSTFIELDS     => $this->firmwareUploadFields($md5, $name, $binary),
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT        => 240
         ]);
