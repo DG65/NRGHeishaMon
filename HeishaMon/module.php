@@ -6,6 +6,7 @@ require_once __DIR__ . '/../libs/HeishaMonTopics.php';
 require_once __DIR__ . '/../libs/HeatingAutomation.php';
 require_once __DIR__ . '/../libs/Schedule.php';
 require_once __DIR__ . '/../libs/RoomAdvice.php';
+require_once __DIR__ . '/../libs/FirmwareUpdate.php';
 
 /**
  * HeishaMon
@@ -20,6 +21,9 @@ require_once __DIR__ . '/../libs/RoomAdvice.php';
  */
 class HeishaMon extends IPSModule
 {
+    //Adresse und Firmware der Platine (seit 1.50.0)
+    use HeishaFirmwareUpdate;
+
     //Einheitliche Formular-Optik (NRG-Stack-Konvention, siehe SUITE.md "Funktionspaare..."/
     //"Einheitliche Formular-Optik" Punkt 1): NEWS_VERSIONS-Array statt einzelnem NEWS_VERSION/
     //NEWS_ITEMS (verbundweite Umstellung, Dashboard/Dietmar 23.09.2026, Referenz NRGDashboard
@@ -143,6 +147,10 @@ class HeishaMon extends IPSModule
         ],
         '1.49.1' => [
             'Fix: in the guidance by thermostats, warmth above the target (for example at night with a lowered setpoint) no longer makes up for a shortfall during the day.'
+        ],
+        '1.50.0' => [
+            'New: the module takes over the address the HeishaMon board reports itself, so the reboot watchdog and the ruleset upload keep working when the router gives the board another address.',
+            'New: panel "Firmware of the HeishaMon board": check GitHub for a new firmware and install it on the board at the push of a button (optional daily check, off by default).'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -228,6 +236,7 @@ class HeishaMon extends IPSModule
         $this->RegisterAttributeInteger('PresentationSchema', 0);
         $this->RegisterAttributeInteger('LastRebootAttempt', 0);
         $this->RegisterTimer('RebootWatchdog', 0, 'HEISHA_CheckRebootWatchdog($_IPS[\'TARGET\']);');
+        $this->registerFirmwareUpdate();
 
         //COP / Arbeitszahl: externe Messung ueber Stromzaehler (z.B. Shelly 3EM, Phase der Waermepumpe)
         $this->RegisterPropertyInteger('PowerVariable', 0);
@@ -359,6 +368,12 @@ class HeishaMon extends IPSModule
         //Hinweis-Panels bewusst NICHT dismissible (SUITE.md "Einheitliche Formular-Optik" Punkt 5).
         $form['elements'][] = $this->buildLicenseHint();
 
+        //Neue Firmware fuer die Platine, unterhalb von "Neu in Version"
+        $updateHint = $this->buildFirmwareUpdateHint();
+        if ($updateHint !== null) {
+            array_unshift($form['elements'], $updateHint);
+        }
+
         //Firmware-Hinweis (Installateur-Topics aus), unterhalb von "Neu in Version"
         $firmwareHint = $this->buildFirmwareHint();
         if ($firmwareHint !== null) {
@@ -393,6 +408,15 @@ class HeishaMon extends IPSModule
         $this->patchFormElement($form['elements'], 'HeatAutoStatus', function (&$element) use ($heatAutoLine, $heatAutoColor) {
             $element['caption'] = $heatAutoLine;
             $element['color'] = $heatAutoColor;
+        });
+
+        $boardAddressLine = $this->boardAddressLine();
+        $this->patchFormElement($form['elements'], 'BoardAddressStatus', function (&$element) use ($boardAddressLine) {
+            $element['caption'] = $boardAddressLine;
+        });
+        $firmwareStatusLine = $this->firmwareStatusLine();
+        $this->patchFormElement($form['elements'], 'FirmwareStatus', function (&$element) use ($firmwareStatusLine) {
+            $element['caption'] = $firmwareStatusLine;
         });
 
         $schedLine = $this->ReadPropertyBoolean('SchedEnabled')
@@ -639,6 +663,7 @@ class HeishaMon extends IPSModule
         'EnergyCheckPanel'   => 'energycheck',
         'RulesetsPanel'      => 'rulesets',
         'WatchdogPanel'      => 'watchdog',
+        'FirmwarePanel'      => 'firmware',
         'ArchivePanel'       => 'archive',
         'ExtraCommandsPanel' => 'extra',
         'EmsPanel'           => 'ems'
@@ -1146,9 +1171,10 @@ class HeishaMon extends IPSModule
             $this->maintainMeasuredVariables();
         }
 
-        //Neustart-Watchdog nur mit aktivierter Option und eingetragener Platinen-IP
-        $watchdogActive = $this->ReadPropertyBoolean('RebootWatchdog') && trim((string) $this->ReadPropertyString('DeviceIP')) != '';
+        //Neustart-Watchdog nur mit aktivierter Option und bekannter Platinen-Adresse (eingetragen oder gemeldet)
+        $watchdogActive = $this->ReadPropertyBoolean('RebootWatchdog') && $this->boardCandidates() !== [];
         $this->SetTimerInterval('RebootWatchdog', $watchdogActive ? 60000 : 0);
+        $this->maintainFirmwareUpdate();
 
         $this->maintainHeatingAutomation();
         $this->maintainSchedule();
@@ -1566,6 +1592,7 @@ class HeishaMon extends IPSModule
             'Stats_ReadQuality'     => 'Board diagnostics',
             'Stats_RulesActive'     => 'Board diagnostics',
             'Stats_FirmwareVersion' => 'Board diagnostics',
+            'FirmwareUpdate'        => 'Board diagnostics',
             'Power_Total'        => 'Power & COP',
             'COP_Internal'       => 'Power & COP',
             'COP_Measured'       => 'Power & COP',
@@ -1814,8 +1841,8 @@ class HeishaMon extends IPSModule
      */
     public function DeployShortCycleGuard()
     {
-        $deviceIP = trim((string) $this->ReadPropertyString('DeviceIP'));
-        if ($deviceIP == '') {
+        $candidates = $this->boardCandidates();
+        if ($candidates === []) {
             echo $this->Translate('Please enter the HeishaMon IP address first.');
             return;
         }
@@ -1825,9 +1852,15 @@ class HeishaMon extends IPSModule
             $this->ReadPropertyBoolean('GuardCoolingEnabled'),
             (int) $this->ReadPropertyInteger('GuardMaxOutsideTempCool')
         );
-        $result = $this->sendHttpPost('http://' . $deviceIP . '/saverules', http_build_query(['rules' => $rules]));
+        $result = false;
+        foreach ($candidates as $deviceIP) {
+            $result = $this->sendHttpPost('http://' . $deviceIP . '/saverules', http_build_query(['rules' => $rules]));
+            if ($result !== false) {
+                break;
+            }
+        }
         if ($result === false) {
-            echo sprintf($this->Translate('Upload failed - HeishaMon at %s is not reachable via HTTP.'), $deviceIP);
+            echo sprintf($this->Translate('Upload failed - HeishaMon at %s is not reachable via HTTP.'), implode(', ', $candidates));
             return;
         }
         echo $this->Translate('Ruleset uploaded. HeishaMon validates it itself - an invalid ruleset is discarded and the previous one stays active (see the HeishaMon console for details).');
@@ -1860,9 +1893,19 @@ class HeishaMon extends IPSModule
         if (time() - $this->ReadAttributeInteger('LastRebootAttempt') < 1800) {
             return;
         }
+        //waehrend eines Firmware-Updates ist die Platine absichtlich offline
+        $candidates = $this->boardCandidates();
+        if (time() < $this->ReadAttributeInteger('FirmwareBusyUntil') || $candidates === []) {
+            return;
+        }
         $this->WriteAttributeInteger('LastRebootAttempt', time());
-        $deviceIP = trim((string) $this->ReadPropertyString('DeviceIP'));
-        $result = $this->sendHttpGet('http://' . $deviceIP . '/reboot');
+        $result = false;
+        foreach ($candidates as $deviceIP) {
+            $result = $this->sendHttpGet('http://' . $deviceIP . '/reboot');
+            if ($result !== false) {
+                break;
+            }
+        }
         $this->LogMessage(
             $result === false
                 ? sprintf($this->Translate('Reboot watchdog: heat pump offline for %d minutes, but HeishaMon at %s does not respond to HTTP either - a power cycle may be required.'), intdiv(time() - $offlineSince, 60), $deviceIP)
@@ -2193,6 +2236,12 @@ class HeishaMon extends IPSModule
             return '';
         }
 
+        //Adresse der Platine: bei jeder MQTT-Verbindung auf <base>/ip (retained)
+        if ($subTopic == 'ip') {
+            $this->receiveBoardIp($payload);
+            return '';
+        }
+
         //Platinen-Diagnose: HeishaMon publiziert zyklisch ein Status-JSON auf <base>/stats
         if ($subTopic == 'stats') {
             $this->receiveStats($payload);
@@ -2324,6 +2373,10 @@ class HeishaMon extends IPSModule
                 'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION
             ], 3005);
             $this->SetValue('Stats_FirmwareVersion', strval($data['version']));
+            $this->refreshFirmwareVariable();
+        }
+        if (in_array($data['board'] ?? '', ['ESP32', 'ESP8266'], true) && $data['board'] !== (string) $this->ReadAttributeString('BoardType')) {
+            $this->WriteAttributeString('BoardType', $data['board']);
         }
         //Diagnose-Variablen ggf. nachtraeglich archivieren (WifiQuality/MqttReconnects)
         $this->maintainMonitoringArchive();

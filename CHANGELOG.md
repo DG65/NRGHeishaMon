@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.50.0 — 2026-12-23
+
+Adresse und Firmware der Platine (Dietmar am 23.12.2026 freigegeben). Anlass: Im Modul stand noch die alte IP-Adresse der Platine, der Neustart-Wächter war dadurch unbemerkt wirkungslos.
+
+- Neu: Das Modul übernimmt die Adresse, die die Platine selbst per MQTT meldet (`<Basistopic>/ip`, nur private IPv4-Adressen). Neustart-Wächter, Regelwerk-Upload und Firmware-Update nutzen sie; eine eingetragene IP-Adresse bleibt der zweite Versuch, ein eingetragener Hostname hat Vorrang. Das Formular warnt, wenn der Eintrag von der gemeldeten Adresse abweicht.
+- Neu: Bereich **„Firmware der HeishaMon-Platine“**: installierte Version, neueste Veröffentlichung von GitHub (per Schaltfläche, wahlweise einmal täglich mit Variable `FirmwareUpdate`, ab Werk aus) und Aufspielen nach Bestätigung (`HEISHA_CheckFirmware`, `HEISHA_InstallFirmware`). Aufgespielt wird nur bei sicherem Platinentyp, passender MD5- und SHA-256-Prüfsumme und passendem Dateikopf, nie eine ältere Version; danach prüft das Modul die laufende Version. Der Neustart-Wächter ruht währenddessen.
+
 ## 1.49.1 — 2026-12-08
 
 - Fix (Raumführung nach Thermostaten): Je Raum wird nur noch die **Unterschreitung** über 24 Stunden gemittelt, Wärme über dem Ziel zählt als 0. Vorher hob ein Überschuss die Unterschreitung auf: Bei Wochenplänen mit Absenkung hätte die Nacht (Raum wärmer als der abgesenkte Sollwert) einen am Tag zu kalten Raum als zufrieden erscheinen lassen, und der Versatz wäre gesenkt statt angehoben worden. Aufgefallen vor dem ersten Einsatz.

@@ -52,6 +52,10 @@
                 },
                 {
                     "type": "Label",
+                    "caption": "⬆️ Firmware update: The panel \"Firmware of the HeishaMon board\" shows the installed version, asks GitHub for the latest release (by button or once a day) and installs it on the board after you confirm. The board's address is taken from its own MQTT message, so it need not be entered."
+                },
+                {
+                    "type": "Label",
                     "caption": "📊 Archiving: Automatically enables logging for the monitoring datapoints (electrical and thermal power, flow/return/outside temperature, COP, defrost, compressor starts/hours, WiFi quality, MQTT reconnects) so time-series tiles can show day/week/month/year charts. Each variable is activated only once - disabling logging manually in the archive handler is respected permanently."
                 },
                 {
@@ -1129,12 +1133,17 @@
                                 "items": [
                                     {
                                         "type": "Label",
-                                        "caption": "The address under which the HeishaMon web interface is reachable in your network (e.g. 192.168.2.16) - you can find it in your router's device list or via the hostname configured in HeishaMon. Used for the ruleset upload below and by the reboot watchdog. A fixed IP/DHCP reservation is recommended."
+                                        "caption": "The board reports its address itself via MQTT, so this field may stay empty. Enter an address or a host name only if the module cannot take it from there, for example a name from your router. The address is used for the ruleset upload, the reboot watchdog and the firmware update. A fixed IP/DHCP reservation is recommended."
                                     }
                                 ]
                             }
                         }
                     ]
+                },
+                {
+                    "type": "Label",
+                    "name": "BoardAddressStatus",
+                    "caption": "BOARDADDRESSSTATUS"
                 },
                 {
                     "type": "RowLayout",
@@ -1218,7 +1227,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "If the heat pump stays offline via MQTT for longer than the configured time, the module triggers a restart of the HeishaMon board via its /reboot endpoint (uses the IP address entered above). This helps in the most common hang (MQTT dead, web server still responding); if the board has dropped off the network entirely, its firmware keeps reconnecting on its own and only a power cycle helps. At most one restart attempt every 30 minutes."
+                    "caption": "If the heat pump stays offline via MQTT for longer than the configured time, the module triggers a restart of the HeishaMon board via its /reboot endpoint (uses the address the board reports itself, or the one entered above). This helps in the most common hang (MQTT dead, web server still responding); if the board has dropped off the network entirely, its firmware keeps reconnecting on its own and only a power cycle helps. At most one restart attempt every 30 minutes."
                 },
                 {
                     "type": "CheckBox",
@@ -1232,6 +1241,78 @@
                     "suffix": " min",
                     "minimum": 2,
                     "maximum": 120
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "FirmwarePanel",
+            "caption": "🆕 Firmware of the HeishaMon board (optional)",
+            "items": [
+                {
+                    "type": "Label",
+                    "name": "FirmwareStatus",
+                    "caption": "FIRMWARESTATUS"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "FirmwareCheck",
+                            "caption": "🆕 Check for a new firmware once a day"
+                        },
+                        {
+                            "type": "PopupButton",
+                            "caption": "What does the firmware check send to GitHub?",
+                            "width": "420px",
+                            "popup": {
+                                "caption": "What does the firmware check send to GitHub?",
+                                "items": [
+                                    {
+                                        "type": "Label",
+                                        "caption": "Only a request for the latest release of the HeishaMon firmware, without any data from Symcon; as with every web request, GitHub sees the address of your internet connection. A new version is shown here, in the variable \"Firmware update\" and in the message log. Nothing is installed automatically."
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Button",
+                    "caption": "Check for new firmware now",
+                    "onClick": "echo HEISHA_CheckFirmware($id);"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Install the latest firmware on the board",
+                            "confirm": "The HeishaMon board gets the latest firmware from GitHub and restarts; this takes one to two minutes. The heat pump keeps running, its values pause meanwhile. Do not switch off the board during this time. Continue?",
+                            "onClick": "echo HEISHA_InstallFirmware($id, false);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Install the latest release again",
+                            "confirm": "The latest release is written to the board again, even if it already runs it, and the board restarts. Only needed if something is wrong with the installed firmware. Do not switch off the board during this time. Continue?",
+                            "onClick": "echo HEISHA_InstallFirmware($id, true);"
+                        }
+                    ]
+                },
+                {
+                    "type": "PopupButton",
+                    "caption": "What is checked before the firmware is installed?",
+                    "width": "450px",
+                    "popup": {
+                        "caption": "What is checked before the firmware is installed?",
+                        "items": [
+                            {
+                                "type": "Label",
+                                "caption": "The wrong file can make the board unusable, then only a cable helps. The module therefore installs only if the board type (large or small) is certain, the downloaded file matches the checksums of the release and belongs to this board type. A newer version than the latest release is never overwritten. Afterwards the module checks which version is running."
+                            }
+                        ]
+                    }
                 }
             ]
         },
