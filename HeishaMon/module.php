@@ -154,6 +154,9 @@ class HeishaMon extends IPSModule
         ],
         '1.50.1' => [
             'Fix: installing a firmware from version 1.50.0 froze the board until it was powered off. The module now sends the file first and the checksum second, like the firmware page of the board.'
+        ],
+        '1.50.2' => [
+            'Fix: with an MQTT base topic containing a slash (for example Verbindungen/wp) nothing was received.'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -1146,8 +1149,11 @@ class HeishaMon extends IPSModule
             return;
         }
 
-        //Slashes muessen escaped werden, da der Topic im JSON-Datenpaket escaped ankommt
-        $filterTopic = str_replace('/', '\\\\/', $baseTopic);
+        //Der Filter laeuft gegen das rohe JSON-Datenpaket; darin kann ein Schraegstrich als "/" oder "\/" stehen.
+        //Beides zulassen (seit 1.50.2): vorher kam bei einem Basistopic mit Unterordner gar nichts an.
+        $filterTopic = implode('\\\\?/', array_map(static function ($part) {
+            return preg_quote($part, '/');
+        }, explode('/', $baseTopic)));
         $this->SetReceiveDataFilter('.*' . $filterTopic . '.*');
         $this->SetStatus(IS_ACTIVE);
 

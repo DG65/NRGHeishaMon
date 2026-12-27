@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.2 — 2026-12-27
+
+- Fix (Empfang): Bei einem MQTT-Basistopic mit Unterordner (z. B. `Verbindungen/wp`) kam gar nichts an, ohne Fehlermeldung. Ursache: Der Empfangsfilter verlangte den Schrägstrich in maskierter Schreibweise (`\/`); jetzt gelten beide Schreibweisen. Gemeldet im Forum
+
 ## 1.50.1 — 2026-12-23
 
 - Fix (Firmware aufspielen): In 1.50.0 fror die Platine beim Aufspielen ein. Ihr Webserver, MQTT und damit alle Werte fielen aus, nur eine Stromtrennung half; die alte Firmware blieb erhalten. Ursache: Das Modul schickte erst die Prüfsumme und dann die Datei. Mit dieser Reihenfolge gerät der Webserver der Firmware v4.4.1 beim Einlesen in eine Endlosschleife. Jetzt gilt die Reihenfolge der Firmware-Seite der Platine: erst die Datei, dann die Prüfsumme.

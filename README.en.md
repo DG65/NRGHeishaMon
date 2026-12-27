@@ -215,7 +215,7 @@ For every heated room of the module **Raumstruktur** the module compares the **2
 
 "Install the latest firmware on the board" loads the file from GitHub and transfers it the way the firmware page of the board does. It takes one to two minutes; the heat pump keeps running. **Do not switch off the board during this time** — a wrong or incomplete firmware can only be repaired by cable. The module therefore writes only if the board type (large or small) is certain, the checksums of the release match and the file belongs to the board type; a newer installed version is never overwritten. The Symcon server needs internet access and the board must be reachable via HTTP.
 
-**Do not install with version 1.50.0:** the board freezes until it is powered off; fixed in 1.50.1. The fix has been reproduced against the web server of firmware v4.4.1 but not yet tried on a real device. Have a USB-C cable ready for the first installation.
+**Do not install with version 1.50.0:** the board freezes until it is powered off; fixed in 1.50.1. Installing has been tried on the large board (v4.4.1 to v4.5.0), not yet on the small one. Have a USB cable ready for the first installation.
 
 ## Energy saving check
 
