@@ -1,7 +1,7 @@
 # HeishaMon
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module version](https://img.shields.io/badge/Module_Version-1.44.0-blue)
+![Module version](https://img.shields.io/badge/Module_Version-1.51.0-blue)
 ![Symcon version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGHeishaMon/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGHeishaMon/actions/workflows/check-style.yml)
@@ -52,7 +52,7 @@ Note: a library installed by URL is not switched to the store version automatica
 
 1. Create an instance of **HeishaMon**.
 2. Select the MQTT Server or MQTT Client that the HeishaMon is connected to as the parent instance.
-3. Enter the **MQTT base topic** (default: `panasonic_heat_pump`; it must match the base topic configured in the HeishaMon).
+3. Enter the **MQTT base topic** (default: `panasonic_heat_pump`; it must match the base topic configured in the HeishaMon). The button **"Find base topic"** looks it up on the MQTT server of Symcon; the line below it shows whether data is arriving.
 4. Apply. The variables are created automatically as soon as the HeishaMon sends data (at the latest with the next publish interval of the HeishaMon).
 
 ## Choosing datapoints

@@ -157,6 +157,9 @@ class HeishaMon extends IPSModule
         ],
         '1.50.2' => [
             'Fix: with an MQTT base topic containing a slash (for example Verbindungen/wp) nothing was received.'
+        ],
+        '1.51.0' => [
+            'New: the button "Find base topic" at the top of the form searches the MQTT server of Symcon for your HeishaMon and enters its base topic; the line below shows whether data is arriving.'
         ]
     ];
     //Der eigene Vorstellungs-Thread, live im Forum bestaetigt (14.09.2026) - vorher stand hier
@@ -179,6 +182,12 @@ class HeishaMon extends IPSModule
     //MeterHub-Modul-GUID (DG65/NRGMeterHub) - fuer die optionale Autozuordnung des externen
     //Stromzaehlers, 1:1 nach WPHubs Vorbild (meterHubHeatpumpAssignment()), von EMS bestaetigt.
     private const METERHUB_MODULE_GUID = '{BAB8E05C-9150-43B9-9F2B-E5215FA54F0A}';
+
+    //MQTT-Server von Symcon: nur er bietet die Liste der gespeicherten (retained) Nachrichten fuer "Basistopic suchen"
+    private const MQTT_SERVER_GUID = '{C6D2AEB3-6E1F-4B2E-8E69-3A1A00246850}';
+
+    //Bis zu diesem Alter gelten Daten als aktuell (die Platine sendet mindestens alle fuenf Minuten)
+    private const DATA_FRESH_SECONDS = 600;
 
     public function Create()
     {
@@ -238,6 +247,9 @@ class HeishaMon extends IPSModule
         $this->RegisterPropertyBoolean('RebootWatchdog', false);
         $this->RegisterPropertyInteger('RebootWatchdogMinutes', 10);
         $this->RegisterAttributeInteger('OfflineSince', 0);
+        //Zuletzt uebernommenes Basistopic und seit wann: aeltere Werte zaehlen in der Statuszeile nicht als Empfang
+        $this->RegisterAttributeString('ActiveTopic', '');
+        $this->RegisterAttributeInteger('TopicSince', 0);
         //Stand der Darstellungs-Reparatur bestehender Variablen (siehe presentationRepairDue())
         $this->RegisterAttributeInteger('PresentationSchema', 0);
         $this->RegisterAttributeInteger('LastRebootAttempt', 0);
@@ -414,6 +426,11 @@ class HeishaMon extends IPSModule
         $this->patchFormElement($form['elements'], 'HeatAutoStatus', function (&$element) use ($heatAutoLine, $heatAutoColor) {
             $element['caption'] = $heatAutoLine;
             $element['color'] = $heatAutoColor;
+        });
+
+        $connectionLine = $this->connectionStatusLine();
+        $this->patchFormElement($form['elements'], 'ConnectionStatus', function (&$element) use ($connectionLine) {
+            $element['caption'] = $connectionLine;
         });
 
         $boardAddressLine = $this->boardAddressLine();
@@ -1136,6 +1153,119 @@ class HeishaMon extends IPSModule
         return $rows;
     }
 
+    private function rememberActiveTopic(string $baseTopic): void
+    {
+        $previous = (string) $this->ReadAttributeString('ActiveTopic');
+        if ($previous === $baseTopic) {
+            return;
+        }
+        //Beim ersten Mal (Update von einer aelteren Version) gelten die vorhandenen Werte weiter
+        if ($previous !== '') {
+            $this->WriteAttributeInteger('TopicSince', time());
+        }
+        $this->WriteAttributeString('ActiveTopic', $baseTopic);
+    }
+
+    /** Instanz-ID des MQTT-Servers/-Clients ueber dieser Instanz, 0 ohne Verbindung. */
+    private function mqttParentID(): int
+    {
+        return (int) (@IPS_GetInstance($this->InstanceID)['ConnectionID'] ?? 0);
+    }
+
+    /** Statuszeile oben im Formular: kommt unter dem eingetragenen Basistopic etwas an? */
+    private function connectionStatusLine(): string
+    {
+        $baseTopic = (string) $this->ReadPropertyString('MQTTTopic');
+        if ($baseTopic === '') {
+            return $this->Translate('⚠️ No MQTT base topic is entered. Press "Find base topic".');
+        }
+        if ($this->mqttParentID() === 0) {
+            return $this->Translate('⚠️ The instance is not connected to an MQTT server.');
+        }
+        $lastSeen = $this->lastSeenAt();
+        if ($lastSeen === 0 || $lastSeen < (int) $this->ReadAttributeInteger('TopicSince')) {
+            return sprintf($this->Translate('⚠️ Nothing has arrived under the base topic "%s" yet. Press "Find base topic".'), $baseTopic);
+        }
+        $reachableID = $this->idForIdent('Reachable');
+        $offlineSince = (int) $this->ReadAttributeInteger('OfflineSince');
+        if ($reachableID > 0 && !GetValue($reachableID) && $offlineSince > 0 && $offlineSince >= $lastSeen) {
+            return sprintf($this->Translate('⚠️ The HeishaMon board reports itself offline (last data %s).'), $this->formatDataTime($lastSeen));
+        }
+        if (time() - $lastSeen > self::DATA_FRESH_SECONDS) {
+            return sprintf($this->Translate('⚠️ Nothing has arrived under the base topic "%s" since %s.'), $baseTopic, $this->formatDataTime($lastSeen));
+        }
+        return sprintf($this->Translate('✅ Data is arriving under the base topic "%s" (last %s).'), $baseTopic, $this->formatDataTime($lastSeen));
+    }
+
+    /** Uhrzeit, bei einem anderen Tag mit Datum davor. */
+    private function formatDataTime(int $time): string
+    {
+        return date(date('Y-m-d', $time) === date('Y-m-d') ? 'H:i:s' : 'd.m.Y H:i', $time);
+    }
+
+    /**
+     * Basistopics aller HeishaMon-Platinen, die der MQTT-Server kennt: Basistopic => Zeit der letzten
+     * Nachricht auf <basis>/main/Heatpump_State, neueste zuerst. Rein lesend. Die gespeicherte
+     * LWT-Nachricht taugt dafuer nicht: sie bleibt auf "Offline" stehen, weil die Platine ihr
+     * "Online" nicht speichern laesst.
+     */
+    private function retainedBaseTopics(int $serverID): array
+    {
+        $found = [];
+        $topics = @MQTT_GetRetainedMessageTopicList($serverID);
+        foreach (is_array($topics) ? $topics : [] as $topic) {
+            if (!preg_match('#^(.+)/main/Heatpump_State$#', (string) $topic, $matches)) {
+                continue;
+            }
+            $message = @MQTT_GetRetainedMessage($serverID, (string) $topic);
+            $found[$matches[1]] = (int) (is_array($message) ? ($message['Updated'] ?? 0) : 0);
+        }
+        arsort($found);
+        return $found;
+    }
+
+    /**
+     * Schaltflaeche "Basistopic suchen": traegt einen eindeutigen Fund nur in die offene Maske ein,
+     * gespeichert wird erst mit "Aenderungen uebernehmen" durch den Nutzer.
+     */
+    public function FindBaseTopic()
+    {
+        [$line, $baseTopic] = $this->searchBaseTopic();
+        if ($baseTopic !== '') {
+            $this->UpdateFormField('MQTTTopic', 'value', $baseTopic);
+        }
+        $this->UpdateFormField('ConnectionStatus', 'caption', $line);
+    }
+
+    /** @return array{0: string, 1: string} Meldung und einzutragendes Basistopic ('' = nichts aendern) */
+    private function searchBaseTopic(): array
+    {
+        $serverID = $this->mqttParentID();
+        if ($serverID === 0) {
+            return [$this->Translate('⚠️ The instance is not connected to an MQTT server.'), ''];
+        }
+        $moduleID = (string) (IPS_GetInstance($serverID)['ModuleInfo']['ModuleID'] ?? '');
+        if (strcasecmp($moduleID, self::MQTT_SERVER_GUID) !== 0 || !function_exists('MQTT_GetRetainedMessageTopicList')) {
+            return [$this->Translate('ℹ️ The search only works with the MQTT server of Symcon. With an MQTT client, take the base topic from the web page of the HeishaMon board.'), ''];
+        }
+        $found = $this->retainedBaseTopics($serverID);
+        if ($found === []) {
+            return [$this->Translate('⚠️ No HeishaMon was found on the MQTT server. Check on the web page of the board, in its settings, that MQTT server address, port, user and password point to this Symcon.'), ''];
+        }
+        //Alte Basistopics bleiben im Server gespeichert: gibt es aktuelle Funde, zaehlen nur diese
+        $fresh = array_filter($found, fn ($updated) => time() - $updated <= self::DATA_FRESH_SECONDS);
+        $candidates = $fresh !== [] ? $fresh : $found;
+        if (count($candidates) > 1) {
+            return [sprintf($this->Translate('⚠️ Several HeishaMon base topics were found: %s. Enter the one of this heat pump yourself.'), implode(', ', array_keys($candidates))), ''];
+        }
+        $baseTopic = (string) array_key_first($candidates);
+        $time = $this->formatDataTime((int) $candidates[$baseTopic]);
+        if ($baseTopic === (string) $this->ReadPropertyString('MQTTTopic')) {
+            return [sprintf($this->Translate('✅ The base topic "%s" is correct (last data %s).'), $baseTopic, $time), ''];
+        }
+        return [sprintf($this->Translate('✅ Base topic "%s" found (last data %s) and entered in the field. Click "Apply changes".'), $baseTopic, $time), $baseTopic];
+    }
+
     public function ApplyChanges()
     {
         //Never delete this line!
@@ -1156,6 +1286,7 @@ class HeishaMon extends IPSModule
         }, explode('/', $baseTopic)));
         $this->SetReceiveDataFilter('.*' . $filterTopic . '.*');
         $this->SetStatus(IS_ACTIVE);
+        $this->rememberActiveTopic((string) $baseTopic);
 
         //Elektrische Gesamtleistung: gemessen, wenn ein Zaehler konfiguriert ist, sonst HeishaMon-Schaetzung.
         //Wird immer gefuehrt und ist der Anknuepfungspunkt fuer andere Module (siehe GetFunctions).

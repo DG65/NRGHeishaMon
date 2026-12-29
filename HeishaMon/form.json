@@ -8,7 +8,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "🔌 Connection: The instance runs below an MQTT server/client (splitter) and receives everything HeishaMon publishes. The only mandatory setting is the MQTT base topic - it must match the base topic configured in HeishaMon's own web interface exactly (default of both sides: panasonic_heat_pump). Everything else in this form is optional."
+                    "caption": "🔌 Connection: The instance runs below an MQTT server/client (splitter) and receives everything HeishaMon publishes. The only mandatory setting is the MQTT base topic - it must match the base topic configured in HeishaMon's own web interface exactly (default of both sides: panasonic_heat_pump). The button \"Find base topic\" looks it up on the MQTT server of Symcon. Everything else in this form is optional."
                 },
                 {
                     "type": "Label",
@@ -77,6 +77,16 @@
             ]
         },
         {
+            "type": "Button",
+            "caption": "🆕 Find base topic",
+            "onClick": "HEISHA_FindBaseTopic($id);"
+        },
+        {
+            "type": "Label",
+            "name": "ConnectionStatus",
+            "caption": "CONNECTIONSTATUS"
+        },
+        {
             "type": "RowLayout",
             "items": [
                 {
@@ -93,7 +103,7 @@
                         "items": [
                             {
                                 "type": "Label",
-                                "caption": "Must match the base topic configured in HeishaMon's own web interface exactly. If it does not match, no data is received - without any error message here."
+                                "caption": "Must match the base topic configured in HeishaMon's own web interface exactly. If it does not match, no data is received; the line above then says so."
                             }
                         ]
                     }

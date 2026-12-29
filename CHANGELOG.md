@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.51.0 — 2026-12-29
+
+- Neu: Schaltfläche **„Basistopic suchen“** oben im Formular (`HEISHA_FindBaseTopic`). Sie sucht in den gespeicherten Nachrichten des MQTT-Servers von Symcon nach einer HeishaMon und trägt ihr Basistopic ins Feld ein; gespeichert wird erst mit „Änderungen übernehmen“. Bei mehreren Platinen mit aktuellen Daten wird nichts eingetragen. Mit einem MQTT-Client statt MQTT-Server geht die Suche nicht.
+- Neu: Statuszeile darunter: ob unter dem eingetragenen Basistopic Daten ankommen (Stand beim Öffnen des Formulars).
+
 ## 1.50.2 — 2026-12-27
 
 - Fix (Empfang): Bei einem MQTT-Basistopic mit Unterordner (z. B. `Verbindungen/wp`) kam gar nichts an, ohne Fehlermeldung. Ursache: Der Empfangsfilter verlangte den Schrägstrich in maskierter Schreibweise (`\/`); jetzt gelten beide Schreibweisen. Gemeldet im Forum
